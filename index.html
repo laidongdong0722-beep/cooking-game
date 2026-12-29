@@ -1,0 +1,4616 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  />
+  <title>山野小灶 · 十道名菜</title
+  ><style>
+﻿* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0 auto;
+  width: min(96vw, 1060px, calc((100svh - 138px) * 1.5));
+  background: radial-gradient(ellipse at top, #fffbec, #f6edd9);
+  min-height: 100svh;
+  color: #3b2314;
+  font-family: "Microsoft YaHei", sans-serif;
+}
+header,
+strong,
+nav,
+.actions {
+  display: flex;
+  align-items: center;
+}
+.actions {
+  gap: 8px;
+}
+header {
+  height: 84px;
+  justify-content: space-between;
+}
+strong {
+  font:
+    900 23px KaiTi,
+    SimSun,
+    serif;
+  gap: 9px;
+}
+svg {
+  color: #cf512f;
+}
+nav {
+  gap: 12px;
+  font-weight: bold;
+  color: #827e69;
+}
+nav i {
+  width: 24px;
+  height: 2px;
+  background: #ded6bd;
+}
+nav span {
+  padding: 7px 12px;
+  border-radius: 22px;
+}
+nav .on {
+  background: #9d391f;
+  color: white;
+}
+nav .done {
+  color: #bb4728;
+}
+button {
+  cursor: pointer;
+  background: #fff9e9;
+  border: 1px solid #d9ceb4;
+  border-radius: 25px;
+  color: inherit;
+  padding: 9px 16px;
+  font-weight: bold;
+}
+main {
+  border: 3px solid #3b2314;
+  border-radius: 21px;
+  overflow: hidden;
+  box-shadow:
+    0 12px 32px #72471f20,
+    0 2px 0 #cfbc99;
+}
+canvas {
+  width: 100%;
+  display: block;
+  touch-action: none;
+  cursor: pointer;
+}
+footer {
+  text-align: center;
+  padding: 16px 0;
+  color: #6d6852;
+  font-size: 15px;
+}
+@media (max-width: 800px), (max-height: 550px) {
+  body {
+    width: min(98vw, calc((100svh - 95px) * 1.5));
+  }
+  header {
+    height: 54px;
+  }
+  nav {
+    gap: 2px;
+    font-size: 12px;
+  }
+  nav span {
+    padding: 5px;
+  }
+  nav i {
+    width: 6px;
+  }
+  strong {
+    font-size: 16px;
+    gap: 2px;
+  }
+  svg {
+    width: 22px;
+  }
+  button {
+    padding: 6px;
+  }
+  footer {
+    font-size: 13px;
+    padding: 8px;
+  }
+}
+@media (max-width: 550px) {
+  nav i {
+    display: none;
+  }
+  nav span {
+    font-size: 11px;
+    padding: 3px;
+  }
+}
+
+</style>
+  <header>
+    <strong
+      ><svg width="36" height="36" viewBox="0 0 40 40" fill="currentColor">
+        <path
+          d="M2 19H38Q36 34 20 34T2 19M12 35H28V38H12M10 16Q4 8 14 2Q10 9 14 16M19 16Q12 8 23 0Q19 9 23 16M28 16Q22 9 32 4Q29 10 32 16"
+        /></svg
+      >山野小灶</strong
+    >
+    <nav></nav>
+    <div class="actions">
+      <button id="home" hidden>返回菜谱</button>
+      <button id="mute">声音开</button>
+    </div>
+  </header>
+  <main>
+    <canvas width="1800" height="1200" aria-label="山野小灶十道名菜游戏舞台"></canvas>
+  </main>
+  <footer></footer>
+<script>
+/* === src/recipes/pork-bamboo.js === */
+const RECIPE_PORK_BAMBOO = {
+  name: "五花肉炒笋",
+  meat: 500,
+  min: 120,
+  loss: 55,
+  grams: 45,
+  minCuts: 4,
+  wash: { duration: 20, clean: 40, gain: 10, immune: 0.8 },
+  cut: { speed: 180, perfect: 10, good: 23 },
+  dig: {
+    duration: 20,
+    low: 0.48,
+    high: 0.88,
+    goal: 5,
+    penalty: 1.5,
+    goldChance: 0.13,
+  },
+  cook: {
+    duration: 18,
+    low: 55,
+    high: 78,
+    steps: ["下五花肉煸油", "下鲜笋爆炒", "加蒜末生抽", "颠勺出锅"],
+  },
+  weights: [20, 15, 20, 20, 25],
+  ranks: [90, 75, 60],
+};
+if (typeof module !== "undefined") module.exports = { RECIPE_PORK_BAMBOO };
+
+;
+/* === src/state.js === */
+const State = (() => {
+  function prepare(s, r) {
+    return {
+      ...s,
+      targetCuts: Math.max(r.minCuts, Math.round(s.remainingMeat / r.grams)),
+    };
+  }
+  function init(r) {
+    return prepare(
+      {
+        initialMeat: r.meat,
+        remainingMeat: r.meat,
+        cleanliness: r.wash.clean,
+        meatSlices: 0,
+        cutScore: 0,
+        bambooCount: 0,
+        bambooQuality: 0,
+        cookScore: 0,
+      },
+      r,
+    );
+  }
+  function collide(s, r) {
+    return prepare(
+      { ...s, remainingMeat: Math.max(r.min, s.remainingMeat - r.loss) },
+      r,
+    );
+  }
+  function rate(s, r) {
+    const values = [
+      (100 * s.remainingMeat) / s.initialMeat,
+      s.cleanliness,
+      s.cutScore,
+      s.bambooQuality * Math.min(1, s.bambooCount / r.dig.goal),
+      s.cookScore,
+    ];
+    const total = Math.min(
+      100,
+      Math.max(
+        0,
+        Math.round(
+          values.reduce((sum, v, i) => sum + (v * r.weights[i]) / 100, 0),
+        ),
+      ),
+    );
+    return {
+      values,
+      total,
+      rank: "SABC"[r.ranks.filter((t) => total < t).length],
+    };
+  }
+  return { init, prepare, collide, rate };
+})();
+if (typeof module !== "undefined") module.exports = State;
+
+;
+/* === src/audio.js === */
+﻿let audio,
+  master,
+  noiseBuffer,
+  muted = false,
+  loop;
+const mute = document.querySelector("#mute");
+function unlock() {
+  if (!window.AudioContext) return;
+  if (!audio) {
+    audio = new AudioContext();
+    master = audio.createGain();
+    master.gain.value = muted ? 0 : 0.46;
+    master.connect(audio.destination);
+    noiseBuffer = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  if (audio.state === "suspended") audio.resume();
+}
+mute.onclick = () => {
+  muted = !muted;
+  unlock();
+  mute.textContent = muted ? "声音关" : "声音开";
+  master?.gain.setTargetAtTime(muted ? 0 : 0.46, audio.currentTime, 0.023);
+};
+function voice(noise, hz) {
+  const gain = audio.createGain(),
+    source = noise ? audio.createBufferSource() : audio.createOscillator();
+  gain.gain.value = 0;
+  gain.connect(master);
+  const filter = noise ? audio.createBiquadFilter() : source;
+  if (noise) {
+    source.buffer = noiseBuffer;
+    source.loop = true;
+    filter.type = "bandpass";
+    source.connect(filter);
+  }
+  filter.frequency.value = hz;
+  filter.connect(gain);
+  source.start();
+  return { source, gain: gain.gain, freq: filter.frequency };
+}
+function sound(name, combo = 0) {
+  if (!audio) return;
+  const pitch = 1 + 0.045 * Math.min(combo, 10);
+  const profiles = {
+    wash: [410, 1140, 0.19, 1900],
+    hit: [148, 47, 0.23, 360],
+    cut: [410 * pitch, 159 * pitch, 0.093, 1060 * pitch],
+    dig: [240, 960, 0.15, 710],
+    cook: [156, 358, 0.32, 2500],
+    end: [175, 42, 0.36, 470],
+    scrape: [640 * pitch, 1420 * pitch, 0.08, 2800],
+    splash: [310, 880, 0.21, 1450],
+    bellows: [190, 110, 0.22, 620],
+    tie: [520 * pitch, 260 * pitch, 0.09, 1300],
+  };
+  const [from, to, duration, band] = profiles[name],
+    now = audio.currentTime;
+  for (const noise of [true, false]) {
+    const v = voice(noise, noise ? band : from);
+    v.freq.exponentialRampToValueAtTime(
+      noise ? band * 0.36 : to,
+      now + duration,
+    );
+    v.gain.linearRampToValueAtTime(
+      noise ? 0.72 : name === "cook" ? 0.065 : 0.35,
+      now + 0.006,
+    );
+    v.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    v.source.stop(now + duration + 0.01);
+  }
+}
+function stopLoops() {
+  if (!loop) return;
+  loop.gain.setTargetAtTime(0, audio.currentTime, 0.022);
+  loop.source.stop(audio.currentTime + 0.13);
+  loop = null;
+}
+function loopSound(kind) {
+  stopLoops();
+  if (!audio) return;
+  loop = voice(kind === "sizzle", kind === "sizzle" ? 1800 : 72);
+  loop.gain.setTargetAtTime(0.13, audio.currentTime, 0.05);
+}
+function modulate(hz, volume) {
+  if (!loop) return;
+  loop.freq.setTargetAtTime(hz, audio.currentTime, 0.04);
+  loop.gain.setTargetAtTime(volume, audio.currentTime, 0.04);
+}
+
+;
+/* === src/art.js === */
+﻿const canvas = document.querySelector("canvas"),
+  c = canvas.getContext("2d");
+const dpi = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = 900 * dpi;
+canvas.height = 600 * dpi;
+const ink = "#3b2314",
+  cream = "#fff4d6",
+  red = "#b33820",
+  gold = "#ffbf47",
+  shine = "#fff8dcbf",
+  pi = Math.PI;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const mix = (a, b, t) => a + (b - a) * t;
+function easeOutBack(t) {
+  return 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
+}
+function at(x, y, a, draw, s = 1, h = s) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(a);
+  c.scale(s, h);
+  draw();
+  c.restore();
+}
+function fade(alpha, draw) {
+  c.save();
+  c.globalAlpha *= clamp(alpha);
+  draw();
+  c.restore();
+}
+function gradient(g, colors) {
+  colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v));
+  return g;
+}
+function wash(y, h, ...colors) {
+  return gradient(c.createLinearGradient(0, y, 0, y + h), colors);
+}
+function glow(x, y, r, ...colors) {
+  return gradient(c.createRadialGradient(x, y, 0, x, y, r), colors);
+}
+function paint(path, fill, stroke, width) {
+  if (fill) {
+    c.fillStyle = fill;
+    c.fill(path);
+  }
+  if (stroke) {
+    c.lineWidth = width;
+    c.strokeStyle = stroke;
+    c.stroke(path);
+  }
+}
+function shape(d, fill, stroke = ink, width = 2.7) {
+  paint(new Path2D(d), fill, stroke, width);
+}
+function line(d, color = ink, w = 2) {
+  shape(d, null, color, w);
+}
+function oval(x, y, w, h, color, stroke = null, width = 2.6) {
+  const p = new Path2D();
+  p.ellipse(x, y, w, h, 0, 0, pi * 2);
+  paint(p, color, stroke, width);
+}
+function box(x, y, w, h, color, r = 0, stroke = null, width = 2.6) {
+  const p = new Path2D();
+  p.roundRect(x, y, w, h, r);
+  paint(p, color, stroke, width);
+}
+function shadow(x, y, w, h) {
+  at(
+    x + 5,
+    y + 6,
+    0,
+    () =>
+      oval(0, 0, w, w, glow(0, 0, w, "#3b231469", "#3b231438", "#3b231400")),
+    1,
+    h / w,
+  );
+}
+function label(
+  str,
+  x,
+  y,
+  size = 22,
+  color = ink,
+  align = "center",
+  font = "KaiTi, STKaiti, SimSun, serif",
+) {
+  c.font = "bold " + size + "px " + font;
+  c.textAlign = align;
+  c.textBaseline = "middle";
+  c.fillStyle = color;
+  c.fillText(str, x, y);
+}
+function button(x, y, w, h, title, color = red) {
+  shadow(x + w / 2, y + h, w * 0.63, 19);
+  box(x, y + 5, w, h, ink, 13);
+  box(x, y, w, h, wash(y, h, color, "#772c19"), 13, ink);
+  box(x + 5, y + 5, w - 10, h - 10, null, 9, "#f8d293", 1.5);
+  label(title, x + w / 2, y + h / 2 + 2, h * 0.39, cream);
+}
+function texture(wood) {
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = wood ? 512 : 256;
+  const g = tile.getContext("2d");
+  if (wood) {
+    for (let i = 0; i < 170; i++) {
+      const y = Math.random() * 512;
+      g.strokeStyle = i % 4 ? "#78361124" : "#fff4bd55";
+      g.lineWidth = 0.4 + Math.random() * 2;
+      g.beginPath();
+      for (let x = 0; x <= 512; x += 4)
+        g.lineTo(
+          x,
+          y +
+            Math.sin((x * pi) / 128 + y * 0.06) * 3 +
+            18 * Math.sin(y * 0.036) * Math.exp(-(((x - 240) / 95) ** 2)),
+        );
+      g.stroke();
+    }
+    for (let i = 1; i < 9; i++) {
+      g.beginPath();
+      g.ellipse(240, 174, i * 8, i * 2, 0, 0, pi * 2);
+      g.stroke();
+    }
+  } else
+    for (let i = 0; i < 48000; i++) {
+      g.fillStyle = i % 2 ? "#fffce4" : ink;
+      g.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
+    }
+  return c.createPattern(tile, "repeat");
+}
+const paper = texture(false),
+  grain = texture(true);
+function wood(x, y, w, h, r = 0) {
+  box(x, y, w, h, wash(y, h, "#efbf80", "#d99653", "#a86632"), r, ink);
+  box(x, y, w, h, grain, r);
+}
+function table() {
+  wood(-3, -3, 906, 606);
+  for (let y = 90; y < 600; y += 148) {
+    box(0, y, 900, 3, "#78401f");
+    box(0, y + 3, 900, 2, shine);
+  }
+  at(335, -150, 0.19, () => {
+    box(0, 0, 670, 850, "#f6e4ba");
+    for (let i = 0; i < 850; i += 44) {
+      box(i, 0, 14, 850, "#a748342b");
+      box(0, i, 670, 14, "#a748342b");
+    }
+    line("M12 0V850 M18 0V850", "#ab5140", 2);
+  });
+}
+function leaf(x, y, a, s = 1) {
+  at(
+    x,
+    y,
+    a,
+    () => {
+      shape(
+        "M0 0Q24 -30 86 -10Q58 -13 37 0Q20 9 0 0Z",
+        wash(-18, 23, "#aec85d", "#477037"),
+        "#354d24",
+        1.6,
+      );
+      line("M0 0Q38 -15 72 -11", "#e4dc80", 1.3);
+    },
+    s,
+  );
+}
+function star(x, y, s) {
+  at(
+    x,
+    y,
+    0,
+    () =>
+      shape(
+        "M0 -14Q1 -2 10 0Q1 2 0 14Q-1 2 -10 0Q-1 -2 0 -14",
+        "#fff9cf",
+        null,
+      ),
+    s,
+  );
+}
+function steam(x, y, w, intensity = 1) {
+  for (let i = 0; i < 12; i++) {
+    const t = (time * 0.46 + i * 0.317) % 1,
+      r = 18 + 39 * t;
+    at(
+      x + w * Math.sin(7 * i) + Math.sin(t * 7 + i) * 18,
+      y - t * 155,
+      0,
+      () =>
+        fade(intensity * Math.sin(pi * t), () =>
+          oval(0, 0, r, r, glow(0, 0, r, "#fffdf8ae", "#fff9eb00")),
+        ),
+      0.73,
+      1.45,
+    );
+  }
+}
+function colorAt(t, ...colors) {
+  const v = clamp(t) * (colors.length - 1),
+    i = Math.min(colors.length - 2, Math.floor(v));
+  return (
+    "rgb(" +
+    [16, 8, 0]
+      .map((b) =>
+        Math.round(
+          mix((colors[i] >> b) & 255, (colors[i + 1] >> b) & 255, v - i),
+        ),
+      )
+      .join(",") +
+    ")"
+  );
+}
+// Build the cut face in local coordinates so short pieces retain their outline.
+function pork(x, y, w, h, t = 0, chipped = false) {
+  at(
+    x,
+    y,
+    0,
+    () => {
+      const fat = colorAt(t, 0xfff2d7, 0xffda87, 0xf7b756, 0x984321),
+        lean = colorAt(t, 0xcf4b3f, 0xc86134, 0x8b2d13, 0x511f12);
+      const edge = chipped ? "L99 31L90 39L100 45" : "Q102 35 99 45";
+      const face =
+        "M1 17Q27 12 52 18T99 14 " + edge + " Q100 60 92 60Q60 66 32 59T1 57Z";
+      shape(
+        "M1 17L12 2Q43 -2 97 2L99 14L53 23Z",
+        wash(0, 20, "#ffe3a0", colorAt(t, 0xd8935d, 0xab491b, 0x662616)),
+      );
+      line("M13 6Q42 3 79 7", shine, 3);
+      shape(face, wash(15, 48, fat, lean));
+      c.save();
+      c.clip(new Path2D(face));
+      for (const j of [0, 20])
+        at(0, j, 0, () => {
+          shape(
+            "M-3 21C19 12 40 29 63 22S91 23 106 17V30C80 26 72 39 46 33S19 27 -3 34Z",
+            lean,
+            null,
+          );
+          line("M4 33Q17 27 38 33T78 33L101 30", fat, 6);
+          line("M9 23L20 22M43 28Q53 30 62 26", shine, 1.8);
+        });
+      c.restore();
+      shape(face, null);
+    },
+    w / 100,
+    h / 64,
+  );
+}
+function shoot(golden = false) {
+  if (golden) {
+    oval(0, -43, 87, 87, glow(0, -43, 87, "#fff8af", "#ffcf4988", "#ffda4500"));
+    for (let i = 0; i < 6; i++)
+      star(
+        45 * Math.cos(i * 3),
+        -49 + 43 * Math.sin(i * 3),
+        0.75 + 0.4 * Math.sin(time * 7 + i),
+      );
+  }
+  at(
+    0,
+    0,
+    0,
+    () => {
+      shape(
+        "M-9 -66L-14 -103L-4 -94L4 -115L7 -94L18 -101L12 -67Z",
+        wash(-110, 40, "#bbcf58", "#466832"),
+      );
+      for (let i = 0; i < 4; i++)
+        at(
+          0,
+          -59 + i * 19,
+          0,
+          () => {
+            shape(
+              "M-35 0Q-34 -24 -26 -41Q-6 -20 27 -47Q39 -19 35 0Q7 18 -35 0Z",
+              wash(
+                -44,
+                52,
+                golden ? "#fff499" : "#ebc777",
+                golden ? "#ffb31c" : "#b37739",
+                golden ? "#dc7515" : "#70422b",
+              ),
+            );
+            for (let j = -26; j < 32; j += 7)
+              line("M" + j + " 0l-2 -14", "#62351266", 1.3);
+            line("M-29 -12Q-30 -22 -26 -31", shine, 4);
+          },
+          0.48 + i * 0.18,
+        );
+    },
+    golden ? 1.24 : 1,
+    golden ? 0.83 : 1,
+  );
+}
+function rock() {
+  shadow(0, 15, 54, 18);
+  shape(
+    "M-40 15L-31 -14L-6 -33L25 -24L40 8L23 22L-16 24Z",
+    wash(-30, 54, "#a59b80", "#414543"),
+  );
+  shape("M-37 10L-14 -9L14 -8L6 9L-18 17Z", "#858677", null);
+  shape(
+    "M-35 -9Q-35 -24 -21 -24Q-14 -39 3 -33Q23 -36 29 -19L17 -12Q9 4 -5 -10Q-13 -5 -19 -13Z",
+    wash(-34, 29, "#acbc58", "#50622f"),
+  );
+  line("M-22 -23L-10 -29M2 -26L11 -24", shine, 3);
+}
+
+;
+/* === src/meal.js === */
+﻿function garlic() {
+  shape(
+    "M-14 6C-21 -7 -3 -7 0 -21Q2 -12 11 -8C29 6 0 21 -14 6Z",
+    wash(-15, 29, "#fffbea", "#ebca93"),
+    "#865531",
+    2,
+  );
+  line("M-10 3Q-11 -4 -4 -7", shine, 4);
+}
+function garnish(i) {
+  if (i % 4 === 0) {
+    garlic();
+    return;
+  }
+  const chili = i % 3 === 0;
+  oval(0, 0, 15, 10, null, chili ? "#811f0b" : "#28461a", 10);
+  oval(0, -2, 15, 10, null, chili ? "#ee4219" : "#68a737", 6);
+  line("M-14 -5Q-10 -12 0 -12", shine, 3);
+  if (chili) oval(6, 4, 3, 2, cream);
+}
+function bambooSlice(t) {
+  const rim = colorAt(t, 0xf5d47b, 0xf2a83e, 0x9b4213);
+  shape(
+    "M-48 8Q-22 -9 31 -24L44 -6L42 12Q-10 29 -48 8Z",
+    wash(-18, 39, "#fff4be", rim),
+  );
+  shape("M-45 7Q-16 2 32 -22L38 1Q-9 19 -45 7Z", "#fff1ad", "#bf7831", 1.6);
+  for (let j = 0; j < 5; j++)
+    line(
+      "M" + (-12 + j * 10) + " " + (7 - j * 2) + "q-5 -3 -4 -6",
+      "#bb792b",
+      1.6,
+    );
+  line("M-26 6Q-7 2 9 -7", shine, 3);
+}
+// Keep individual pieces stable between frames and redistribute on each toss.
+function meal(meat, bamboo, t, seasoned, jump = 0, turn = 0) {
+  const count = meat + bamboo;
+  const pieces = Array.from({ length: count }, (_, i) => {
+    const a = i * 2.4 + turn * 0.86,
+      r = Math.sqrt((i + 0.5) / count);
+    return { i, x: Math.cos(a) * r * 160, y: Math.sin(a) * r * 78 };
+  }).sort((a, b) => a.y - b.y);
+  for (const { i, x, y } of pieces) {
+    const lift = jump * (92 + (i % 5) * 15);
+    shadow(x, y + 10, 57, 23);
+    at(
+      x,
+      y - lift,
+      0.52 * Math.sin(i * 8 + turn) + jump * (i % 2 ? 2 : -2),
+      () => {
+        if (i < meat) {
+          const curl = clamp(t) * 12;
+          c.transform(1, 0, -0.17, 1, 0, 0);
+          pork(-48, -25, 96, 49, t * 0.75);
+          at(
+            34,
+            -14,
+            -0.27,
+            () => {
+              oval(
+                0,
+                0,
+                14,
+                10,
+                colorAt(t * 0.75, 0xee9981, 0xffcb77, 0xbc531e),
+                "#7d3217",
+                2,
+              );
+              line("M-9 1Q-6 -9 5 -5Q14 1 2 4", cream, 2);
+            },
+            0.6 + curl / 27,
+          );
+          line("M-46 13q-9 " + -curl + " -3 -24", "#863219", 3);
+        } else bambooSlice(t * 0.75);
+      },
+      1 + Math.max(0, -jump),
+      1 + Math.min(0, jump),
+    );
+  }
+  if (seasoned && count)
+    for (let i = 0; i < Math.min(29, count * 2); i++) {
+      const a = i * 4.13 + turn * 0.86,
+        r = 28 + ((i * 73) % 145);
+      at(
+        Math.sin(a) * r,
+        Math.cos(a) * r * 0.48 - jump * (108 + (i % 6) * 12),
+        i + jump * 4,
+        () => garnish(i),
+        0.48 + (i % 5) * 0.095,
+      );
+    }
+}
+function porcelain(x, y, w, h) {
+  shadow(x, y + 18, w * 1.18, h * 1.15);
+  oval(x, y + 10, w, h, wash(y, h, "#c4e0d6", "#64888a"), ink);
+  oval(x, y, w, h, wash(y - h, h * 2, "#fffef2", "#b8dcd6", "#fffdf1"), ink);
+  for (const r of [0.96, 0.81, 0.78])
+    oval(x, y, w * r, h * r, null, "#305975", r === 0.81 ? 4 : 2);
+  for (let i = 0; i < 32; i++) {
+    const a = (i * pi) / 16;
+    at(
+      x + w * 0.89 * Math.cos(a),
+      y + h * 0.89 * Math.sin(a),
+      Math.atan2(h * Math.cos(a), -w * Math.sin(a)),
+      () => {
+        shape("M-16 0Q-7 -9 0 0Q7 -9 16 0Q5 0 0 7Q-5 0 -16 0", "#39658a", null);
+      },
+      w / 260,
+    );
+  }
+}
+function plate(x, y, size, s, rank) {
+  at(
+    x,
+    y,
+    -0.12,
+    () => {
+      const hot = rank === "S" || rank === "A";
+      if (hot) oval(0, 0, 320, 320, glow(0, 0, 320, "#fff785", "#fff08e00"));
+      porcelain(0, 0, 263, 175);
+      oval(
+        0,
+        4,
+        188,
+        114,
+        glow(0, 0, 190, "#852d13", "#d98325aa", "#e8ae4c33"),
+      );
+      meal(
+        s.meatSlices,
+        s.bambooCount,
+        s.doneness == null
+          ? 0.93
+          : clamp(
+              s.doneness * 0.45 + (hot ? 0.52 : rank === "B" ? 0.72 : 0.95),
+              0,
+              1.32,
+            ),
+        s.seasoned,
+      );
+      steam(0, -54, 122, hot ? 1 : 0.32);
+    },
+    size,
+  );
+}
+function menu() {
+  table();
+  at(496, 425, 0.27, () => {
+    shadow(140, 14, 210, 35);
+    box(60, -10, 43, 82, "#94bbae", 13, ink);
+    for (const y of [5, 35])
+      at(0, y, 0.02, () => {
+        shape("M0 0L374 -6V9L0 5Z", wash(-5, 14, "#a9502a", "#521f14"));
+        line("M280 -2H362", shine, 2);
+        for (const j of [307, 318, 358]) box(j, -4, 4, 12, gold);
+      });
+  });
+  plate(
+    609,
+    267,
+    1.04,
+    { meatSlices: 10, bambooCount: 9, seasoned: true },
+    "S",
+  );
+  at(22, 48, -0.038, () => {
+    shadow(174, 223, 220, 310);
+    box(0, 0, 337, 445, wash(0, 445, "#fff8df", "#f1d9aa"), 9, ink);
+    box(10, 10, 317, 425, null, 5, "#a66037", 1.6);
+    label("山 野 小 灶   ·   春 日 食 谱", 169, 57, 19, "#914325");
+    line("M40 87H297", "#bd8753");
+    label("五花肉", 167, 158, 85);
+    label("炒笋", 151, 255, 99);
+    box(259, 219, 42, 77, red, 6);
+    label("春", 280, 240, 27, cream);
+    label("鲜", 280, 274, 27, cream);
+    button(45, 336, 250, 72, "开始做菜");
+  });
+  for (let i = 0; i < 6; i++) leaf(15, 563, -1.1 + i * 0.24, 1.8);
+  at(172, 555, -1.1, () => shoot(), 1.22);
+  at(265, 572, -0.86, () => shoot(), 0.94);
+  for (let i = 0; i < 5; i++) leaf(899, 10, 1.9 + i * 0.31, 1.8);
+}
+
+;
+/* === src/stages/washStage.js === */
+﻿function stream() {
+  box(0, 0, 900, 600, wash(0, 600, "#2f8b8e", "#76cfc2"));
+  const bend = (y) => 32 * Math.sin(y / 115 - time * 1.24);
+  for (let i = 0; i < 110; i++) {
+    const y = ((i * 73 + time * (i % 2 ? 142 : 230)) % 710) - 95,
+      x = 114 + ((i * 193) % 665) + bend(y);
+    if (i % 3 === 0) oval(x, y, 19, 12, "#275d572d", "#d0fff536", 2);
+    else
+      at(x, y, 0, () =>
+        line(
+          "M0 0Q-15 39 4 78",
+          i % 4 ? "#f4ffff66" : "#1f686729",
+          i % 4 ? 1.6 : 21,
+        ),
+      );
+    if (i % 19 === 0) leaf(x, y, time + i, 0.53);
+  }
+  for (const side of [0, 1]) {
+    const bank = (y) => (side ? 802 + bend(y) : 98 + bend(y));
+    let d = "M" + (side ? 910 : -10) + " -10";
+    for (let y = -10; y <= 630; y += 10) d += "L" + bank(y) + " " + y;
+    d += "L" + (side ? 910 : -10) + " 630Z";
+    shape(d, "#dcb778", "#ecfff4", 11);
+    shape(d, null, "#806036", 3);
+    for (let i = 0; i < 27; i++) {
+      const y = ((i * 29 + time * 142) % 783) - 85,
+        x = bank(y) + (side ? 1 : -1) * (12 + ((i * 37) % 87));
+      at(x, y, i, () =>
+        oval(
+          0,
+          0,
+          17 + (i % 9),
+          13,
+          wash(-13, 26, "#faf0c5", "#897a59"),
+          "#614832",
+          2,
+        ),
+      );
+      if (i % 4 === 0)
+        for (let j = 0; j < 6; j++)
+          leaf(
+            x,
+            y,
+            -2.3 + j * 0.36 + 0.13 * Math.sin(time * 3 + i),
+            0.65 + j * 0.09,
+          );
+    }
+  }
+}
+function bubbles(soap) {
+  for (const [x, y, r] of [
+    [24, 14, 15],
+    [-24, -20, 13],
+    [15, -29, 9],
+    [0, 0, 31],
+  ]) {
+    oval(
+      x,
+      y,
+      r,
+      r,
+      glow(
+        x - 7,
+        y - 9,
+        r * 1.5,
+        soap ? "#ffa2de55" : "#99ffff88",
+        soap ? "#a75ccbd9" : "#008acabd",
+        soap ? "#ffb2ed" : "#afffff",
+      ),
+      "#eaffff",
+      2,
+    );
+    at(
+      x,
+      y,
+      0,
+      () => {
+        line("M-23 -7Q-20 -21 -6 -23", "#fffdf7", 5);
+        line("M4 25Q24 21 25 3", soap ? "#ffc8e5" : "#77fff3", 4);
+        oval(5, -21, 3, 3, cream);
+      },
+      r / 31,
+    );
+  }
+  if (!soap) star(25, -19, 1 + 0.4 * Math.sin(time * 8));
+}
+function whirl() {
+  oval(0, 0, 51, 33, glow(0, 0, 51, "#15364a", "#146e7a", "#90f8e9"));
+  at(
+    0,
+    0,
+    0,
+    () => {
+      for (let i = 0; i < 4; i++)
+        at(0, 0, time * 4 + (i * pi) / 2, () =>
+          line("M-5 6C-31 -15 18 -61 56 -20", "#b3f4ee", 3),
+        );
+    },
+    1,
+    0.65,
+  );
+}
+function washStage() {
+  const cfg = R.wash,
+    objects = [],
+    rings = [];
+  let x = 450,
+    vx = 0,
+    drag,
+    goal,
+    immune = 0,
+    next = 0;
+  function move(px, py, id) {
+    if (id === drag) goal = clamp(px, 164, 736);
+  }
+  return {
+    down(px, py, id) {
+      drag = id;
+      move(px, py, id);
+    },
+    move,
+    up(a, b, id) {
+      if (id === drag) drag = null;
+    },
+    blur() {
+      drag = null;
+    },
+    update(dt) {
+      if (time >= cfg.duration) {
+        runState = State.prepare(runState, R);
+        enter(2);
+        return;
+      }
+      const direction =
+        Number(keys.has("KeyD") || keys.has("ArrowRight")) -
+        Number(keys.has("KeyA") || keys.has("ArrowLeft"));
+      const desired =
+        drag != null ? clamp((goal - x) * 14, -810, 810) : direction * 455;
+      vx = mix(vx, desired, 1 - Math.exp(-dt * 17));
+      x = clamp(x + vx * dt, 164, 736);
+      immune -= dt;
+      if (time >= next) {
+        next += 0.84;
+        const lane = Math.floor(Math.random() * 5);
+        objects.push(
+          { x: 190 + 130 * lane, y: 22, k: 0 },
+          {
+            x: 190 + 130 * ((lane + 1 + Math.floor(Math.random() * 4)) % 5),
+            y: 22,
+            k: 1 + Math.floor(Math.random() * 3),
+          },
+        );
+      }
+      for (const o of objects) {
+        if (o.used) continue;
+        o.y += dt * (225 + time * 3);
+        if (o.k === 2 && Math.hypot(o.x - x, o.y - 485) < 135)
+          vx += (o.x - x) * dt * 22;
+        if (Math.abs(o.x - x) > 68 || Math.abs(o.y - 485) > 52) continue;
+        o.used = true;
+        rings.push({ x, y: 485, start: time });
+        burst(x, 480, "water");
+        if (!o.k) {
+          runState.cleanliness = Math.min(100, runState.cleanliness + cfg.gain);
+          sound("wash");
+        } else if (immune <= 0) {
+          const before = runState.remainingMeat;
+          runState = State.collide(runState, R);
+          immune = cfg.immune;
+          impact();
+          const lost = before - runState.remainingMeat;
+          if (lost) {
+            flash("肉量 −" + lost + " 克", x, 370);
+            burst(x, 454, "pork", 2);
+          }
+          sound("hit");
+        }
+      }
+    },
+    draw() {
+      stream();
+      for (const o of objects)
+        if (!o.used && o.y < 670)
+          at(o.x, o.y, 0, () => {
+            if (o.k === 1) {
+              oval(0, 8, 49, 28, null, "#ffa0d499", 6);
+              oval(0, 8, 54, 31, null, "#ffed8488", 3);
+              rock();
+            } else if (o.k === 2) whirl();
+            else bubbles(o.k === 3);
+          });
+      for (const ring of rings) {
+        const t = time - ring.start;
+        if (t < 0.55)
+          fade(1 - t / 0.55, () =>
+            oval(ring.x, ring.y, 35 + t * 145, 15 + t * 70, null, cream, 3),
+          );
+      }
+      const s = runState,
+        ratio = s.remainingMeat / s.initialMeat;
+      at(x, 484 + 3 * Math.sin(time * 5), clamp(vx / 850, -0.28, 0.28), () => {
+        for (const side of [-1, 1])
+          at(
+            0,
+            0,
+            0,
+            () => {
+              for (let i = 0; i < 4; i++) {
+                const t = (time * 2 + i * 0.25) % 1;
+                fade(1 - t, () =>
+                  at(55 + t * 57, t * 88, 0, () =>
+                    line("M0 0Q4 25 26 42", "#edffff", 6),
+                  ),
+                );
+              }
+            },
+            side,
+            1,
+          );
+        fade(immune > 0 && Math.floor(immune * 14) % 2 ? 0.45 : 1, () => {
+          shadow(0, 29, 88, 28);
+          shape(
+            "M-69 -6Q-65 48 0 45Q64 46 69 -6Z",
+            wash(-5, 54, "#eda954", "#804721"),
+          );
+          for (let j = -3; j <= 3; j++)
+            line("M" + j * 17 + " 9l" + -j * 2 + " 26", "#79401e");
+          oval(0, -5, 69, 32, "#f5c46e", ink);
+          oval(0, -5, 60, 25, "#845134", ink);
+          const w = 114 * ratio;
+          pork(-w / 2, -52, w, 67, 0, ratio < 1);
+          fade((100 - s.cleanliness) / 85, () => {
+            for (let i = 0; i < 9; i++)
+              oval(((i % 3) - 1) * w * 0.3, -32 + i * 4, 7, 5, "#62432e");
+          });
+          fade(s.cleanliness / 100, () => star(-w * 0.33, -44, 0.86));
+        });
+      });
+      hud(
+        "航程 " + Math.floor((time / cfg.duration) * 100) + "%",
+        s.remainingMeat + " 克 · " + Math.round(ratio * 100) + "%",
+        "洁净度 " + s.cleanliness + "%",
+      );
+      bar(0, 66, 900, time / cfg.duration, gold, 5);
+    },
+  };
+}
+
+;
+/* === src/stages/cutStage.js === */
+﻿function cleaver() {
+  shadow(13, 12, 54, 15);
+  at(-26, -97, -1.28, () => {
+    wood(-20, -116, 35, 115, 12);
+    for (const y of [-94, -41]) {
+      oval(-3, y, 7, 7, "#cf8435", ink, 2);
+      oval(-5, y - 2, 3, 3, shine);
+    }
+    box(-24, -18, 41, 19, "#bd874b", 4, ink);
+  });
+  shape(
+    "M-52 -103L28 -119Q44 -116 44 -98L21 -4Q15 7 -2 6L-48 -9Z",
+    wash(-119, 125, "#fffbed", "#829596", "#c9d6d4", "#fffbee"),
+  );
+  line("M-45 -95L24 -109M-40 -17Q-6 -2 17 -11", shine, 5);
+  shape("M-39 -90L-15 -96L18 -26L-2 -23Z", "#ffffff48", null);
+  oval(24, -96, 6, 6, "#5d675e", ink, 2);
+}
+function cutStage() {
+  const s = runState,
+    cfg = R.cut,
+    w = (540 * s.remainingMeat) / s.initialMeat,
+    left = 346 - w / 2,
+    gap = w / s.targetCuts;
+  let n = 0,
+    sum = 0,
+    combo = 0,
+    last = -1,
+    flights = [],
+    gesture,
+    blade = left + w,
+    direction = -1,
+    hitX;
+  function target(i) {
+    return left + w - gap * (i + 0.5);
+  }
+  function slice(x = blade) {
+    if (n === s.targetCuts || time - last < 0.15) return;
+    last = time;
+    hitX = x;
+    impact(4);
+    const err = Math.abs(x - target(n)),
+      score = err <= cfg.perfect ? 100 : err <= cfg.good ? 70 : 0;
+    sum += score;
+    combo = score ? combo + 1 : 0;
+    if (score) {
+      s.meatSlices++;
+      flights.push({
+        x: target(n),
+        start: time,
+        angle: Math.random() * 0.7 - 0.35,
+      });
+    }
+    burst(x, 354, "#dc6433", 8);
+    s.cutScore = Math.round(sum / ++n);
+    flash(
+      (score === 100 ? "完美" : score ? "良好" : "切歪") +
+        (combo > 1 ? " · 连切 " + combo : ""),
+      450,
+      95,
+    );
+    sound("cut", combo);
+  }
+  function move(x, y, id) {
+    if (!gesture || gesture.id !== id || gesture.used) return;
+    const dy = y - gesture.y;
+    if (Math.abs(dy) < 22 || Math.abs(dy) < Math.abs(x - gesture.x)) return;
+    if (
+      Math.max(y, gesture.y) < 246 ||
+      Math.min(y, gesture.y) > 373 ||
+      x < left - 10 ||
+      x > left + w - n * gap + 10
+    )
+      return;
+    gesture.used = true;
+    slice(x);
+  }
+  return {
+    down(x, y, id) {
+      gesture = { x, y, id, blade };
+    },
+    move,
+    up(x, y, id) {
+      if (gesture?.id !== id) return;
+      move(x, y, id);
+      if (!gesture.used) slice(gesture.blade);
+      gesture = null;
+    },
+    blur() {
+      gesture = null;
+    },
+    space() {
+      slice();
+    },
+    update(dt) {
+      const right = left + w - n * gap;
+      blade += direction * cfg.speed * dt;
+      if (blade >= right || blade <= left) {
+        direction = blade >= right ? -1 : 1;
+        blade = clamp(blade, left, right);
+      }
+      if (n === s.targetCuts && time - last > 0.75) enter(3);
+    },
+    draw() {
+      table();
+      box(24, 142, 640, 320, "#78411e", 37, ink);
+      wood(24, 117, 640, 324, 36);
+      for (let i = 0; i < 52; i++)
+        at(80 + ((i * 97) % 480), 189 + ((i * 61) % 222), i, () =>
+          line("M0 0L62 0", "#71361536", 1),
+        );
+      for (let i = 0; i < 4; i++)
+        at(76 + i * 28, 163 + (i % 2) * 19, i, garlic, 1.14);
+      for (let i = 0; i < 5; i++)
+        at(66 + i * 24, 407, -0.34 + i * 0.09, () => {
+          box(0, 0, 81, 13, wash(0, 13, "#ddee90", "#488137"), 5, ink, 1.6);
+          oval(4, 6, 4, 6, cream);
+        });
+      if (n < s.targetCuts) {
+        shadow(left + (w - n * gap) / 2, 364, (w - n * gap) * 0.6, 35);
+        pork(left, 248, w - n * gap, 118);
+        for (let i = n; i < s.targetCuts; i++)
+          at(target(i), 0, 0, () => {
+            c.setLineDash([9, 7]);
+            if (i === n)
+              line("M0 227V389", "#fff4bc99", 10 + 3 * Math.sin(time * 8));
+            line(
+              "M0 227V389",
+              i === n ? "#ff9100" : "#853e1477",
+              i === n ? 5 : 2,
+            );
+          });
+      }
+      porcelain(774, 323, 105, 100);
+      flights.forEach((f, i) => {
+        const t = clamp((time - f.start) * 1.94);
+        at(
+          mix(f.x, 735 + (i % 3) * 39, t),
+          mix(305, 356 - Math.floor(i / 3) * 23, t) - 146 * Math.sin(t * pi),
+          t * (pi * 2 + f.angle),
+          () => {
+            shadow(0, 24, 34, 18);
+            pork(-22, -46, 44, 92);
+          },
+          1,
+          1 - 0.13 * Math.sin(t * pi),
+        );
+      });
+      const age = time - last,
+        strike = clamp(1 - age / 0.21);
+      at(
+        strike ? hitX : blade,
+        235 +
+          Math.sin(time * 6) * 4 +
+          strike * 136 +
+          strike * Math.sin(age * 173) * 4,
+        0,
+        () => {
+          cleaver();
+          if (strike)
+            fade(strike, () =>
+              shape(
+                "M-88 -173Q-112 -51 4 12Q-87 -60 -88 -173Z",
+                "#fffff4",
+                shine,
+              ),
+            );
+        },
+      );
+      label("合格 " + s.meatSlices + " 片", 774, 456);
+      box(115, 497, 670, 59, "#fff3d8ee", 23, ink);
+      label("对准琥珀色虚线点击或按空格，也可沿线竖划", 450, 527, 24);
+      hud(
+        "肉量 " + s.remainingMeat + " 克",
+        "下刀 " + n + " / " + s.targetCuts,
+        "刀工 " + s.cutScore,
+      );
+    },
+  };
+}
+
+;
+/* === src/stages/digStage.js === */
+﻿function forest() {
+  box(0, 0, 900, 600, wash(0, 600, "#8bb067", "#e8f1c9", "#97af5a", "#667d41"));
+  for (let layer = 0; layer < 3; layer++)
+    fade(0.16 + layer * 0.16, () => {
+      for (let i = 0; i < 25; i++)
+        at(i * 49 - 110 + layer * 19, 0, 0.16 * Math.sin(i * 4), () => {
+          box(0, 0, 10 + layer * 3, 185 + layer * 45, "#487244");
+          for (let j = 0; j < 3; j++) leaf(5, 106 + j * 47, i + j, 0.65);
+        });
+    });
+  box(0, 119, 900, 240, wash(119, 240, "#edfbd700", "#eef6c8aa", "#aec576"));
+  shape(
+    "M-5 312Q417 180 905 289V610H-5Z",
+    wash(233, 380, "#a8be69", "#a88949", "#637639"),
+    null,
+  );
+  for (const x of [0, 37, 101, 843, 908])
+    at(x, 0, x < 300 ? 0.105 : -0.08, () => {
+      box(
+        -24,
+        -20,
+        48,
+        700,
+        gradient(c.createLinearGradient(-24, 0, 24, 0), [
+          "#345437",
+          "#9bb553",
+          "#487244",
+          "#294730",
+        ]),
+        8,
+        "#28462f",
+      );
+      for (let j = 0; j < 6; j++) {
+        box(-27, 93 + j * 102, 54, 8, "#bccb77", 4, "#40522a");
+        line("M-12 " + (107 + j * 102) + "v76", "#d9ea9855", 4);
+      }
+    });
+  for (const x of [246, 358, 410, 759])
+    at(x, 0, 0.49, () =>
+      box(0, 0, 37 + (x % 84), 660, wash(0, 660, "#fffed98c", "#fffec600")),
+    );
+  for (let i = 0; i < 18; i++)
+    leaf(
+      ((i * 197) % 935) + 25 * Math.sin(time + i),
+      (time * 34 + i * 103) % 660,
+      time * 0.7 + i,
+      0.43,
+    );
+}
+function basket(count) {
+  at(72, 134, 0, () => {
+    shadow(0, 42, 72, 19);
+    oval(0, -27, 55, 23, "#633a20", ink);
+    for (let i = 0; i < Math.min(12, count); i++)
+      at(
+        ((i * 17) % 75) - 37,
+        -10 - i * 0.9,
+        ((i % 5) - 2) * 0.25,
+        () => shoot(),
+        0.46,
+      );
+    shape(
+      "M-54 -24Q0 -2 54 -24L44 41Q0 62 -44 41Z",
+      wash(-20, 71, "#ffce72", "#a86432"),
+    );
+    for (let i = -4; i <= 4; i++)
+      line("M" + i * 11 + " -13l" + -i * 2 + " 56", "#734221", 3);
+    for (let i = 0; i < 7; i++)
+      at(0, i * 9, 0, () =>
+        line("M-45 -15Q0 3 45 -15", i % 2 ? "#7d4728" : "#ffd085", 3),
+      );
+    line("M-53 -23Q0 1 53 -23", "#efae51", 7);
+  }, 0.88);
+}
+function tension(t, cfg) {
+  const angle = (v) => pi * (0.18 + 0.64 * (1 - v));
+  function arc(a, b, color, width) {
+    const p = new Path2D();
+    p.arc(0, -27, 84, angle(b), angle(a));
+    paint(p, null, color, width);
+  }
+  arc(0, 1, ink, 19);
+  arc(0, cfg.low, "#eba83d", 13);
+  arc(cfg.low, cfg.high, "#76ee69", 13);
+  arc(cfg.high, 1, "#ef4429", 13);
+  const a = angle(clamp(t));
+  oval(Math.cos(a) * 84, Math.sin(a) * 84 - 27, 10, 10, cream, ink);
+}
+function digStage() {
+  const cfg = R.dig,
+    s = runState,
+    flights = [];
+  let held,
+    start,
+    id,
+    penalty = 0,
+    landed = 0;
+  function spawn(i, delay) {
+    const p = Math.random(),
+      kind = p < cfg.goldChance ? "gold" : p < 0.36 ? "rock" : "shoot";
+    const rise = time + delay + 0.4;
+    return {
+      x: 236 + (i % 3) * 218,
+      y: 238 + Math.floor(i / 3) * 148,
+      kind,
+      rise,
+      until: rise + (kind === "gold" ? 1.65 : 1.9 + Math.random() * 2),
+    };
+  }
+  const cells = Array.from({ length: 9 }, (_, i) => spawn(i, i * 0.19));
+  function remove(o) {
+    o.until = time;
+    o.rise = Infinity;
+  }
+  function left() {
+    return cfg.duration - time - penalty;
+  }
+  return {
+    update(dt) {
+      if (left() <= 0) {
+        enter(4);
+        return;
+      }
+      cells.forEach((o, i) => {
+        if (o.until <= time && o !== held)
+          cells[i] = spawn(i, 0.35 + Math.random());
+        if (
+          (o === held || (time >= o.rise - 0.4 && time < o.rise)) &&
+          Math.random() < dt * 23
+        )
+          burst(o.x, o.y, "dirt", 1);
+      });
+      if (held)
+        modulate(
+          74 + clamp(time - start) * 104,
+          0.16 + 0.05 * Math.sin(time * 54),
+        );
+      for (const f of flights)
+        if (!f.finished && time - f.start >= 0.63) {
+          f.finished = true;
+          if (f.ok) landed += f.num;
+        }
+    },
+    down(x, y, pointer) {
+      if (held) return;
+      const o = cells.find(
+        (o) => Math.abs(x - o.x) < 104 && Math.abs(y - o.y + 32) < 75,
+      );
+      if (!o || time < o.rise) return;
+      if (o.kind === "rock") {
+        penalty += cfg.penalty;
+        impact();
+        sound("hit");
+        remove(o);
+        flash("石块 −" + cfg.penalty + " 秒", 450, 102);
+        return;
+      }
+      held = o;
+      start = time;
+      id = pointer;
+      loopSound("root");
+    },
+    blur() {
+      held = null;
+      stopLoops();
+    },
+    up(x, y, pointer) {
+      if (!held || pointer !== id) return;
+      const o = held,
+        t = time - start;
+      held = null;
+      stopLoops();
+      if (t < cfg.low) {
+        flash("再使点劲", 450, 102);
+        return;
+      }
+      const num = o.kind === "gold" ? 2 : 1,
+        ok = t <= cfg.high;
+      s.bambooQuality =
+        (s.bambooQuality * s.bambooCount + (ok ? 100 : 35) * num) /
+        (s.bambooCount + num);
+      s.bambooCount += num;
+      flights.push({ ...o, start: time, ok, num });
+      remove(o);
+      impact(4);
+      burst(o.x, o.y, "dirt", 22);
+      sound(ok ? "dig" : "hit");
+      flash((ok ? "完整拔出" : "拔断了") + " · " + num + " 份", 450, 102);
+    },
+    draw() {
+      forest();
+      basket(landed);
+      for (const o of cells) {
+        const age = time - o.rise,
+          charging = o === held,
+          t = charging ? time - start : 0;
+        const jitter = charging
+          ? t > cfg.high
+            ? 8
+            : 4
+          : age < 0 && age >= -0.4
+            ? 3
+            : 0;
+        at(o.x + jitter * Math.sin(time * 65), o.y, 0, () => {
+          shadow(0, 17, 117, 34);
+          shape(
+            "M-94 12Q-73 -40 -23 -34Q55 -48 94 10Q75 37 8 35Q-74 39 -94 12Z",
+            wash(-34, 70, "#e4b268", "#946039", "#704228"),
+          );
+          oval(0, -7, 51, 17, "#523122");
+          for (const side of [-1, 1])
+            at(0, 0, 0, () => {
+              line("M16 5L36 14L32 20L62 26", ink, 1.5 + clamp(t) * 5);
+              for (let i = 0; i < 5; i++)
+                oval(
+                  52 + i * 6,
+                  12 * Math.cos(i * 6.9),
+                  5,
+                  3,
+                  i % 2 ? "#76843e" : "#caa274",
+                  ink,
+                  1,
+                );
+            });
+          leaf(-91, 21, -0.31, 0.44);
+          if (age < 0) return;
+          if (o.kind === "rock")
+            at(0, -24, 0, () => {
+              rock();
+              line(
+                "M-47 18Q-15 17 -9 -17T29 -24M-12 -10L9 3L21 24",
+                "#694326",
+                5,
+              );
+            });
+          else
+            at(
+              0,
+              -8 - 13 * clamp(t),
+              charging ? 0.14 * Math.sin(time * 46) : 0,
+              () => shoot(o.kind === "gold"),
+              0.89,
+              0.87 * easeOutBack(clamp(age * 5)) + 0.14 * clamp(t),
+            );
+          if (charging) tension(t, cfg);
+        });
+      }
+      for (const f of flights)
+        if (!f.finished) {
+          const t = clamp((time - f.start) / 0.63);
+          at(
+            mix(f.x, f.ok ? 72 : 1020, t),
+            mix(f.y, f.ok ? 128 : 650, t) - 140 * Math.sin(t * pi),
+            t * pi * 2,
+            () => shoot(f.kind === "gold"),
+            0.87 - 0.47 * t,
+            1.3 - 0.9 * t,
+          );
+        }
+      hud(
+        "剩余 " + Math.ceil(left()) + " 秒",
+        "鲜笋 " + s.bambooCount + " 份",
+        "品质 " + Math.round(s.bambooQuality),
+      );
+    },
+  };
+}
+
+;
+/* === src/stages/cookStage.js === */
+﻿function stove(heat) {
+  box(-3, 303, 906, 310, wash(303, 280, "#ce8250", "#5b3727"), 0, ink);
+  for (let j = 0; j < 3; j++)
+    for (let i = 0; i < 8; i++)
+      box(
+        i * 143 - (j % 2) * 73,
+        337 + j * 76,
+        141,
+        74,
+        wash(337 + j * 76, 76, "#b66a43", "#83412b"),
+        9,
+        "#56362a",
+      );
+  oval(453, 388, 206, 100, "#582e21", ink);
+  oval(453, 391, 181, 82, glow(453, 424, 180, "#ed4920", "#321c18"), ink);
+  fade(0.32 + 0.68 * clamp(heat / 100), () => {
+    for (let i = 0; i < 11; i++) {
+      const height =
+        (14 + heat * 1.45) *
+        (1 + 0.17 * Math.sin(time * 17 + i * 5)) *
+        (1 - Math.abs(i - 5) * 0.055);
+      at(
+        309 + i * 29,
+        451 - Math.abs(i - 5) * 5,
+        0.13 * Math.sin(time * 14 + i),
+        () => {
+          for (const [size, color] of [
+            [1, "#f54b16"],
+            [0.7, "#ffb520"],
+            [0.34, "#cbfaff"],
+          ]) {
+            at(
+              0,
+              0,
+              0,
+              () =>
+                shape(
+                  "M0 0C-55 -9 -12 -54 -22 -69Q-5 -61 -6 -45C12 -63 -7 -77 13 -109C9 -71 52 -13 0 0Z",
+                  wash(-106, 109, cream, color, color),
+                  null,
+                ),
+              size,
+              (size * height) / 110,
+            );
+          }
+        },
+      );
+    }
+  });
+}
+function wok(s, done, jump, turn) {
+  at(455, 235 - 34 * jump, -0.035 - 0.19 * jump, () => {
+    at(246, -13, -0.44, () => {
+      box(-33, -17, 118, 34, "#576062", 8, ink);
+      wood(54, -23, 158, 46, 17);
+      for (const x of [74, 186]) oval(x, 0, 6, 6, gold, ink);
+    });
+    shape(
+      "M-287 0C-254 228 248 223 287 0Z",
+      wash(0, 169, "#727671", "#292a30", "#211d20", "#a44b2c"),
+    );
+    oval(
+      0,
+      0,
+      290,
+      133,
+      wash(-133, 266, "#ccd1c3", "#454c51", "#aaa48e"),
+      ink,
+      4,
+    );
+    oval(
+      0,
+      0,
+      278,
+      123,
+      glow(40, 58, 274, "#765032", "#27252a", "#505459", "#26272a"),
+      ink,
+    );
+    for (let i = 0; i < 15; i++)
+      oval(0, 5, 269 - i * 4, 116 - i * 3, null, "#ecf7ff13", 1);
+    for (const y of [-39, 4]) oval(246, y, 7, 7, "#9fa295", ink, 2);
+    if (s.seasoned) {
+      oval(0, 17, 212, 89, glow(0, 20, 201, "#7a2914", "#bc5618", "#ffa736"));
+      line("M-194 38Q-172 78 -94 85M112 -50L151 -40", shine, 5);
+    }
+    if (done)
+      meal(
+        s.meatSlices,
+        done >= 2 ? s.bambooCount : 0,
+        s.doneness,
+        s.seasoned,
+        jump,
+        turn,
+      );
+    at(-198 + 119 * jump, 9 - 19 * jump, -0.88 + jump * 0.52, () => {
+      box(-9, -252, 18, 251, "#9baba6", 6, ink);
+      wood(-16, -275, 32, 125, 10);
+      shape(
+        "M-18 -33Q0 -45 20 -33L45 30Q0 47 -44 30Z",
+        wash(-34, 73, "#778380", "#e0e4d6", "#9faeab"),
+      );
+      line("M-32 24Q0 34 32 24", shine, 4);
+    });
+    steam(0, -47, 155, done ? 0.85 : 0.32);
+  });
+}
+function cookStage() {
+  const cfg = R.cook,
+    s = runState;
+  let heat = 40,
+    hot = 0,
+    done = 0,
+    fire = null,
+    toss = -2,
+    accuracy = 0;
+  s.doneness = 0;
+  s.seasoned = false;
+  const heating = () =>
+    fire !== null || ["Space", "KeyW", "ArrowUp"].some((k) => keys.has(k));
+  const ready = () => done < 4 && time - toss >= 0.68;
+  function step(index) {
+    if (!ready() || index !== done + 1) return;
+    accuracy += clamp(1 - Math.max(cfg.low - heat, heat - cfg.high, 0) / 35);
+    done++;
+    toss = time;
+    s.seasoned = done >= 3;
+    burst(450, 264, "oil");
+    sound("cook");
+  }
+  return {
+    step,
+    down(x, y, id) {
+      if (Math.hypot(x - 113, y - 406) < 79) {
+        fire = id;
+        return;
+      }
+      if (((x - 455) / 298) ** 2 + ((y - 251) / 168) ** 2 <= 1) step(done + 1);
+      else if (y >= 498 && y <= 578) step(1 + Math.floor((x - 18) / 216));
+    },
+    up(x, y, id) {
+      if (id === fire) fire = null;
+    },
+    blur() {
+      fire = null;
+    },
+    update(dt) {
+      const age = time - toss;
+      if (done < 4) {
+        heat = clamp(heat + dt * (heating() ? 24 : -10), 0, 100);
+        if (heat >= cfg.low && heat <= cfg.high) hot += dt;
+      }
+      if (done)
+        s.doneness = clamp(s.doneness + dt * (heat / 590 + 0.04), 0, 1.32);
+      modulate(
+        850 + heat * 41 + Math.random() * 330,
+        (done ? 0.12 : 0.045) + heat * 0.0016 + Math.random() * 0.06,
+      );
+      if (Math.random() < dt * heat * 0.24)
+        burst(300 + Math.random() * 300, 267, "oil", 1);
+      s.cookScore = Math.round(
+        10 * done +
+          7 * accuracy +
+          (32 * hot) / Math.max(0.01, done === 4 ? toss : time),
+      );
+      if (done === 4 ? age >= 0.9 : time >= cfg.duration) enter(5);
+    },
+    draw() {
+      box(0, 0, 900, 600, wash(0, 600, "#bc8154", "#f8dca6", "#91522d"));
+      for (let i = 0; i < 10; i++) box(i * 104, 0, 9, 315, "#73341c29");
+      stove(heat);
+      const phase = clamp((time - toss) / (done === 4 ? 0.9 : 0.67));
+      const jump =
+        done === 4
+          ? Math.sin(phase * pi) * 1.26
+          : phase < 0.8
+            ? Math.sin((phase * pi) / 0.8)
+            : -0.09 * Math.sin((phase - 0.8) * 5 * pi);
+      wok(s, done, jump, done - 1 + phase);
+      if (done === 4 && phase > 0.66)
+        fade((phase - 0.66) / 0.34, () => plate(452, 250, 0.81, s, "A"));
+      const active = heating();
+      at(
+        113,
+        406,
+        0,
+        () => {
+          shadow(0, 26, 86, 58);
+          oval(0, 0, 68, 68, wash(-68, 136, "#f4cd77", "#65341f"), ink);
+          oval(
+            0,
+            0,
+            56,
+            56,
+            wash(-56, 112, active ? "#fa842f" : "#cd8148", "#803519"),
+            ink,
+          );
+          at(0, 0, (heat - 50) * 0.036, () => box(-4, -54, 8, 19, cream, 3));
+          label("按住", 0, -7, 20, cream);
+          label("升温", 0, 17, 21, cream);
+        },
+        active ? 0.94 : 1,
+      );
+      box(698, 363, 184, 100, "#fff2d1", 16, ink);
+      label("锅温 " + Math.round(heat) + "%", 790, 391, 21);
+      box(714, 419, 152, 17, "#ce6441", 8);
+      box(
+        714 + 1.52 * cfg.low,
+        419,
+        1.52 * (cfg.high - cfg.low),
+        17,
+        "#74aa45",
+      );
+      oval(714 + heat * 1.52, 427, 8, 13, cream, ink);
+      cfg.steps.forEach((str, i) =>
+        button(
+          25 + 216 * i,
+          502,
+          202,
+          68,
+          i + 1 + " " + str,
+          i < done ? "#50765a" : i === done && ready() ? red : "#8c7764",
+        ),
+      );
+      hud(
+        done === 4
+          ? "出锅装盘"
+          : "剩余 " + Math.ceil(cfg.duration - time) + " 秒",
+        "适宜锅温 55%–78%",
+        "翻炒 " + s.cookScore + " 分",
+      );
+    },
+  };
+}
+
+;
+/* === src/stages/resultStage.js === */
+﻿function resultStage() {
+  const { values, total, rank } = State.rate(runState, R);
+  if (typeof saveRecord === "function") saveRecord("pork-bamboo", total, rank);
+  let stamped = false;
+  const comments = {
+    S: "这锅气，隔壁都端碗来了！",
+    A: "笋鲜肉香，再添一碗饭！",
+    B: "有家的味道，再练练火候！",
+    C: "下回我来帮你看锅吧！",
+  };
+  return {
+    space() {
+      enter(1);
+    },
+    down(x, y) {
+      if (x >= 452 && x <= 646 && y >= 474 && y <= 545) enter(1);
+      else if (x >= 664 && x <= 846 && y >= 474 && y <= 545) enter(0);
+    },
+    update() {
+      if (!stamped && time >= 0.38) {
+        stamped = true;
+        impact(5);
+        sound("end");
+        burst(531, 126, red, 10);
+      }
+    },
+    draw() {
+      table();
+      box(422, 27, 449, 542, "#fff6dd", 14, ink);
+      box(431, 36, 431, 524, null, 10, "#b0844c", 1.5);
+      box(25, 46, 371, 80, "#fff3d8", 12, ink);
+      label(R.name, 210, 88, 49);
+      plate(213, 314, 0.77, runState, rank);
+      box(21, 500, 383, 59, "#fff3d8", 12, ink);
+      label(comments[rank], 212, 530, 23);
+      const reveal = 1 - (1 - clamp(time / 0.6)) ** 3;
+      label(Math.round(total * reveal) + " 分", 707, 110, 54);
+      const names = ["肉量留存", "洗净度", "刀工", "鲜笋采摘", "火候翻炒"];
+      names.forEach((name, i) => {
+        const y = 201 + i * 55;
+        label(name + " " + R.weights[i] + "%", 454, y, 18, ink, "left");
+        bar(596, y - 7, 188, (values[i] * reveal) / 100, "#669450");
+        label(Math.round(values[i] * reveal), 825, y, 20);
+      });
+      button(452, 474, 194, 70, "再做一盘");
+      button(664, 474, 182, 70, "回十菜大厅", "#50765a");
+      fade(time * 5, () =>
+        at(
+          528,
+          107,
+          -0.16,
+          () => {
+            box(-48, -48, 96, 96, red, 9);
+            box(-42, -42, 84, 84, null, 6, cream, 3);
+            label(rank, 0, 4, 80, cream);
+          },
+          time < 0.38
+            ? 1 + 2 * (1 - time / 0.38) ** 2
+            : 0.8 + 0.2 * easeOutBack(clamp((time - 0.38) * 5)),
+        ),
+      );
+    },
+  };
+}
+
+;
+/* === src/dishes/squirrelFish.js === */
+// Dish #2: 松鼠桂鱼（苏帮名菜）
+// 4 bespoke mini-games: reverse fish scaling -> diagonal criss-cross carving -> flour dusting & ladle oil basting -> S-curve sweet-sour glaze pour.
+
+function drawMandarinFishBody(cx, cy, scale, opts = {}) {
+  const {
+    scaledRatio = 0,
+    carveRatio = 0,
+    fryLevel = 0,
+    sauceRatio = 0,
+    tailLift = 0,
+  } = opts;
+  at(cx, cy, 0, () => {
+    const bodyCol = colorAt(fryLevel, 0xd8c8b4, 0xf2d99b, 0xe89c31, 0x9c4516);
+    const bellyCol = colorAt(fryLevel, 0xf6ead6, 0xffe6ad, 0xf3b448, 0xb0531c);
+    const finCol = colorAt(fryLevel, 0x8e9a87, 0xd89c42, 0xc46d22, 0x6f2d11);
+
+    // Tail (lifts up as squirrel shape forms)
+    at(172, -4 - tailLift * 24, -0.18 - tailLift * 0.45, () => {
+      shape(
+        "M0 0Q54 -48 92 -56Q72 -6 88 46Q46 32 0 10Z",
+        wash(-55, 110, finCol, "#694122"),
+      );
+      line("M14 -4Q48 -24 76 -36M16 4Q50 14 74 28", "#fff3cf88", 2);
+    });
+
+    // Dorsal fin (hazard in stage 1)
+    shape(
+      "M-92 -66Q-18 -118 76 -92Q114 -72 126 -42Q40 -52 -92 -54Z",
+      wash(-112, 70, opts.warnHazard ? "#c8462c" : finCol, "#5c391e"),
+    );
+    // Ventral fin
+    shape(
+      "M-16 66Q34 102 90 78Q48 64 -10 56Z",
+      wash(56, 46, finCol, "#5c391e"),
+    );
+
+    // Main fish body
+    shape(
+      "M-196 4Q-152 -78 -18 -74Q112 -70 182 -10Q192 4 178 18Q108 78 -22 76Q-148 74 -196 4Z",
+      wash(-76, 152, bodyCol, bellyCol, bodyCol),
+    );
+    line("M-135 -44Q-22 -64 114 -38", shine, 4.5);
+
+    // Criss-cross diamond squirrel bloom
+    if (carveRatio > 0.05) {
+      const puff = 1 + fryLevel * 0.32 * carveRatio;
+      at(0, 0, 0, () => {
+        for (let r = -1; r <= 1; r++) {
+          for (let col = -3; col <= 3; col++) {
+            const px = col * 36 + (r % 2 ? 12 : 0);
+            const py = r * 26;
+            if (Math.hypot(px / 145, py / 58) > 0.92) continue;
+            const dCol = colorAt(
+              clamp(fryLevel + r * 0.06),
+              0xfaf0df,
+              0xffe09c,
+              0xe48d28,
+              0x8c3712,
+            );
+            shape(
+              `M${px} ${py - 14 * puff}L${px + 18} ${py}L${px} ${py + 14 * puff}L${px - 18} ${py}Z`,
+              dCol,
+              ink,
+              1.9,
+            );
+            line(
+              `M${px - 9} ${py - 3}L${px} ${py - 9 * puff}`,
+              "#fff7db88",
+              1.6,
+            );
+          }
+        }
+      });
+    }
+
+    // Sweet & sour amber red glaze overlay
+    if (sauceRatio > 0.02) {
+      fade(clamp(sauceRatio), () => {
+        shape(
+          "M-112 -46Q-52 -66 12 -32Q72 -62 132 -18Q126 32 62 46Q4 24 -52 48Q-118 32 -112 -46Z",
+          wash(-60, 110, "#e63c1e", "#b52113", "#7d130b"),
+          null,
+        );
+        line(
+          "M-86 -28Q-34 -46 18 -18M44 -28Q84 -38 112 -12M-64 20Q-14 34 38 18",
+          "#fff5d1b8",
+          5,
+        );
+        // Green peas & golden pine nuts
+        const peas = [
+          [-74, -18],
+          [-26, 16],
+          [24, -22],
+          [78, 8],
+          [12, 26],
+          [104, -10],
+          [-52, 24],
+        ];
+        peas.forEach(([x, y], i) => {
+          if (i / peas.length <= sauceRatio) {
+            oval(x, y, 7, 6.5, i % 2 ? "#59a841" : "#f5cf74", ink, 1.5);
+            oval(x - 2, y - 2, 2, 1.6, shine);
+          }
+        });
+      });
+    }
+
+    // Fish head & gill (kept expressive)
+    shape(
+      "M-196 4Q-166 -54 -116 -64Q-98 -6 -116 62Q-166 52 -196 4Z",
+      wash(-60, 120, bodyCol, finCol),
+    );
+    // Gill arc (hazard in stage 1)
+    line(
+      "M-118 -56Q-94 -2 -118 54",
+      opts.warnHazard ? "#cf351d" : ink,
+      opts.warnHazard ? 5 : 3,
+    );
+    // Eye
+    oval(-156, -16, 12, 12, "#fff8e8", ink, 2.2);
+    oval(-158, -17, 5.5, 5.5, ink);
+    oval(-160, -19, 2.2, 2.2, "#ffffff");
+    // Smile mouth
+    line("M-192 8Q-174 16 -160 12", ink, 2.6);
+  }, scale);
+}
+
+const DISH_SQUIRREL_FISH = (() => {
+  const weights = [20, 25, 30, 25];
+  const ranks = [90, 75, 60];
+
+  function init() {
+    return {
+      scaleClean: 0,
+      scalePenalty: 0,
+      carveScore: 0,
+      carveCount: 0,
+      fryScore: 0,
+      fryLevel: 0.55,
+      sauceScore: 0,
+      sauceCoverage: 0,
+    };
+  }
+
+  function rate(s) {
+    const values = [
+      clamp(s.scaleClean - s.scalePenalty, 0, 100),
+      clamp(s.carveScore, 0, 100),
+      clamp(s.fryScore, 0, 100),
+      clamp(s.sauceScore, 0, 100),
+    ];
+    const total = Math.round(
+      values.reduce((acc, v, i) => acc + (v * weights[i]) / 100, 0),
+    );
+    return {
+      values,
+      total: clamp(total, 0, 100),
+      rank: "SABC"[ranks.filter((t) => total < t).length],
+      labels: ["逆鳞去净", "菱形花刀", "油炸定型", "糖醋淋汁"],
+      weights,
+      comments: {
+        S: "外酥里嫩吱啦响，苏帮大厨直呼内行！",
+        A: "松鼠翘尾造型绝，酸甜挂汁真下饭！",
+        B: "色泽不错，花刀和浇油再稳点就完美了！",
+        C: "差点把松鼠炸成黑炭，再练一盘！",
+      },
+    };
+  }
+
+  function drawDish(x, y, size, s, rank) {
+    at(
+      x,
+      y,
+      -0.06,
+      () => {
+        const hot = rank === "S" || rank === "A";
+        if (hot) oval(0, 0, 310, 230, glow(0, 0, 310, "#fff785", "#fff08e00"));
+        porcelain(0, 0, 278, 152);
+        drawMandarinFishBody(0, 4, 0.94, {
+          scaledRatio: 1,
+          carveRatio: clamp(s.carveScore / 100, 0.25, 1),
+          fryLevel: clamp(s.fryLevel || 0.65, 0.2, 1),
+          sauceRatio: clamp(s.sauceCoverage || s.sauceScore / 100, 0.2, 1),
+          tailLift: clamp(s.fryScore / 100, 0.2, 1),
+        });
+        steam(0, -56, 130, hot ? 1 : 0.35);
+      },
+      size,
+    );
+  }
+
+  function drawIcon(x, y, s = 1) {
+    at(
+      x,
+      y,
+      -0.08,
+      () => {
+        oval(0, 8, 52, 24, "#fffef0", ink, 1.8);
+        drawMandarinFishBody(0, 2, 0.22, {
+          carveRatio: 1,
+          fryLevel: 0.68,
+          sauceRatio: 0.9,
+          tailLift: 0.85,
+        });
+      },
+      s,
+    );
+  }
+
+  // Stage 1: Reverse scrubbing fish scales
+  function scaleStage() {
+    const s = runState;
+    const scales = [];
+    for (let row = -2; row <= 2; row++) {
+      for (let col = -3; col <= 3; col++) {
+        const sx = 456 + col * 37 + (row % 2 ? 16 : 0);
+        const sy = 326 + row * 24;
+        if (Math.hypot((sx - 455) / 146, (sy - 326) / 60) < 0.92) {
+          scales.push({ x: sx, y: sy, gone: false, pop: 0 });
+        }
+      }
+    }
+    let pointer = null,
+      lastX = 0,
+      lastY = 0,
+      toolX = 640,
+      toolY = 320,
+      warnCooldown = 0,
+      doneAt = -1;
+
+    function scrub(x, y) {
+      const dx = x - lastX;
+      toolX = x;
+      toolY = y;
+      // Hazard: gill (-118) or dorsal fin (y < 252)
+      const hitGill = Math.hypot(x - 332, y - 326) < 34;
+      const hitFin = x > 360 && x < 580 && y > 218 && y < 262;
+      if ((hitGill || hitFin) && warnCooldown <= 0 && Math.abs(dx) > 2) {
+        warnCooldown = 0.55;
+        s.scalePenalty = Math.min(30, s.scalePenalty + 8);
+        impact(5);
+        sound("hit");
+        flash("刮到鱼鳃/鱼鳍 −8", 450, 108);
+      }
+      // Reverse direction (right -> left) removes scales fast; forward removes slower
+      const reverse = dx < -1.2;
+      let removed = 0;
+      for (const sc of scales) {
+        if (sc.gone) continue;
+        if (Math.hypot(x - sc.x, y - sc.y) < (reverse ? 36 : 18)) {
+          sc.gone = true;
+          removed++;
+          burst(sc.x, sc.y, "#e8f8ff", 5);
+        }
+      }
+      if (removed) {
+        sound("scrape");
+        const cleanCount = scales.filter((sc) => sc.gone).length;
+        s.scaleClean = Math.round((cleanCount / scales.length) * 100);
+        if (cleanCount === scales.length && doneAt < 0) {
+          doneAt = time;
+          flash("鱼鳞刮净！", 450, 108);
+        }
+      }
+      lastX = x;
+      lastY = y;
+    }
+
+    return {
+      down(x, y, id) {
+        pointer = id;
+        lastX = x;
+        lastY = y;
+        scrub(x, y);
+      },
+      move(x, y, id) {
+        if (id === pointer) scrub(x, y);
+      },
+      up(x, y, id) {
+        if (id === pointer) pointer = null;
+      },
+      blur() {
+        pointer = null;
+      },
+      update(dt) {
+        warnCooldown = Math.max(0, warnCooldown - dt);
+        if (doneAt >= 0 && time - doneAt > 0.65) {
+          enter(2);
+          return;
+        }
+        if (time >= 18) enter(2);
+      },
+      draw() {
+        table();
+        // Wet wooden chopping table
+        wood(70, 118, 760, 424, 24);
+        oval(450, 344, 286, 134, "#79b9b833");
+        drawMandarinFishBody(455, 326, 1.02, {
+          warnHazard: true,
+        });
+        // Draw remaining scales with pearlescent sheen
+        for (const sc of scales) {
+          if (sc.gone) continue;
+          at(sc.x, sc.y, 0, () => {
+            shape(
+              "M-14 -8Q4 -16 14 0Q4 16 -14 8Q-6 0 -14 -8Z",
+              wash(-12, 24, "#eef7f5", "#9db4b2", "#6e8789"),
+              ink,
+              1.6,
+            );
+            oval(2, -4, 4, 2.2, "#ffffffb0");
+          });
+        }
+        // Subtle direction guide arrows (right -> left)
+        if (s.scaleClean < 25) {
+          fade(0.65 + 0.25 * Math.sin(time * 5), () => {
+            line("M596 438H324M348 424L320 438L348 452", red, 4.5);
+            label("按住从尾向头逆鳞搓刮", 460, 474, 22, ink);
+          });
+        }
+        // Hand-drawn brass fish scaler
+        at(toolX, toolY, pointer ? -0.42 : -0.2, () => {
+          shadow(8, 18, 42, 14);
+          wood(14, -10, 74, 20, 8);
+          shape(
+            "M-32 -14H18V14H-32Q-44 0 -32 -14Z",
+            wash(-14, 28, "#f0d07a", "#b07d2f"),
+          );
+          for (let i = -24; i <= 6; i += 8) oval(i, 0, 2.6, 5, "#6b4719");
+        });
+        hud(
+          "剩余 " + Math.max(0, Math.ceil(18 - time)) + " 秒",
+          "刮净度 " + s.scaleClean + "%",
+          "避开红鳃与背鳍",
+        );
+      },
+    };
+  }
+
+  // Stage 2: Diagonal criss-cross diamond scoring trace
+  function carveStage() {
+    const s = runState;
+    const guides = [
+      { x1: 355, y1: 278, x2: 432, y2: 378 },
+      { x1: 425, y1: 274, x2: 502, y2: 378 },
+      { x1: 495, y1: 278, x2: 568, y2: 372 },
+      { x1: 432, y1: 278, x2: 355, y2: 378 },
+      { x1: 502, y1: 274, x2: 425, y2: 378 },
+      { x1: 568, y1: 278, x2: 495, y2: 372 },
+    ];
+    let idx = 0,
+      tracing = null,
+      points = [],
+      scoreSum = 0,
+      slashT = -1,
+      slashSeg = null,
+      doneAt = -1;
+
+    function distToSeg(px, py, g) {
+      const dx = g.x2 - g.x1,
+        dy = g.y2 - g.y1;
+      const len2 = dx * dx + dy * dy || 1;
+      const t = clamp(((px - g.x1) * dx + (py - g.y1) * dy) / len2);
+      return Math.hypot(px - (g.x1 + t * dx), py - (g.y1 + t * dy));
+    }
+
+    function commitTrace() {
+      if (idx >= guides.length || points.length < 2) {
+        points = [];
+        return;
+      }
+      const g = guides[idx];
+      const first = points[0],
+        last = points[points.length - 1];
+      const len = Math.hypot(last.x - first.x, last.y - first.y);
+      if (len < 36) {
+        points = [];
+        return;
+      }
+      const avgErr =
+        points.reduce((sum, pt) => sum + distToSeg(pt.x, pt.y, g), 0) /
+        points.length;
+      const endErr = Math.min(
+        Math.hypot(first.x - g.x1, first.y - g.y1) +
+          Math.hypot(last.x - g.x2, last.y - g.y2),
+        Math.hypot(first.x - g.x2, first.y - g.y2) +
+          Math.hypot(last.x - g.x1, last.y - g.y1),
+      );
+      const sc = clamp(Math.round(108 - avgErr * 1.65 - endErr * 0.25), 35, 100);
+      scoreSum += sc;
+      idx++;
+      s.carveCount = idx;
+      s.carveScore = Math.round(scoreSum / idx);
+      slashT = time;
+      slashSeg = g;
+      impact(4);
+      sound("cut", idx);
+      burst((g.x1 + g.x2) / 2, (g.y1 + g.y2) / 2, "#fff3df", 10);
+      flash(sc >= 88 ? "完美花刀！" : sc >= 65 ? "花刀工整" : "稍有歪斜", 450, 106);
+      points = [];
+      if (idx >= guides.length) doneAt = time;
+    }
+
+    return {
+      down(x, y, id) {
+        if (idx >= guides.length) return;
+        tracing = id;
+        points = [{ x, y }];
+      },
+      move(x, y, id) {
+        if (id !== tracing || idx >= guides.length) return;
+        points.push({ x, y });
+        const g = guides[idx];
+        const dEnd = Math.hypot(x - g.x2, y - g.y2);
+        const dStart = Math.hypot(points[0].x - g.x1, points[0].y - g.y1);
+        if (points.length > 5 && dStart < 54 && dEnd < 30) {
+          tracing = null;
+          commitTrace();
+        }
+      },
+      up(x, y, id) {
+        if (id !== tracing) return;
+        tracing = null;
+        commitTrace();
+      },
+      space() {
+        // Keyboard accessibility: auto-trace current guide cleanly
+        if (idx >= guides.length) return;
+        const g = guides[idx];
+        points = [
+          { x: g.x1, y: g.y1 },
+          { x: (g.x1 + g.x2) / 2, y: (g.y1 + g.y2) / 2 },
+          { x: g.x2, y: g.y2 },
+        ];
+        commitTrace();
+      },
+      update() {
+        if (doneAt >= 0 && time - doneAt > 0.7) enter(3);
+      },
+      draw() {
+        table();
+        wood(66, 118, 768, 424, 24);
+        drawMandarinFishBody(455, 326, 1.06, {
+          scaledRatio: 1,
+          carveRatio: idx / guides.length,
+        });
+        // Draw completed cuts
+        for (let i = 0; i < idx; i++) {
+          const g = guides[i];
+          line(`M${g.x1} ${g.y1}L${g.x2} ${g.y2}`, "#8a2f22", 4.5);
+          line(`M${g.x1 + 2} ${g.y1}L${g.x2 + 2} ${g.y2}`, "#ffebd1aa", 1.8);
+        }
+        // Active guide dashed line + glowing start dot
+        if (idx < guides.length) {
+          const g = guides[idx];
+          c.save();
+          c.setLineDash([10, 8]);
+          line(`M${g.x1} ${g.y1}L${g.x2} ${g.y2}`, "#e3841f", 4.5);
+          c.restore();
+          const pulse = 1 + 0.16 * Math.sin(time * 7);
+          oval(g.x1, g.y1, 13 * pulse, 13 * pulse, red, cream, 2.5);
+          oval(g.x2, g.y2, 9, 9, gold, ink, 2);
+        }
+        // User trace line
+        if (points.length > 1) {
+          const d =
+            "M" +
+            points
+              .map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+              .join("L");
+          line(d, "#fffef0", 5);
+        }
+        // Slash gleam
+        if (slashSeg && time - slashT < 0.2) {
+          fade(1 - (time - slashT) / 0.2, () =>
+            line(
+              `M${slashSeg.x1} ${slashSeg.y1}L${slashSeg.x2} ${slashSeg.y2}`,
+              "#ffffff",
+              10,
+            ),
+          );
+        }
+        label("沿金色虚线从红点一笔划切出菱形花刀（或按空格）", 450, 502, 21);
+        hud(
+          "花刀 " + idx + " / " + guides.length,
+          "刀工 " + s.carveScore + " 分",
+          "松鼠蓬松基础",
+        );
+      },
+    };
+  }
+
+  // Stage 3: Flour dusting + ladle pull-to-baste hot oil & crisp lift
+  function fryStage() {
+    const s = runState;
+    let phase = "dust", // "dust" -> "fry"
+      dustCount = 0,
+      bastes = 0,
+      fryLevel = 0.08,
+      ladleDrag = null,
+      dragStartY = 0,
+      pullAmt = 0,
+      pourT = -1,
+      doneAt = -1;
+
+    function doDust() {
+      if (phase !== "dust") return;
+      dustCount++;
+      impact(3);
+      sound("scrape");
+      burst(450, 310, "#fffdf5", 18);
+      if (dustCount >= 6) {
+        phase = "fry";
+        loopSound("sizzle");
+        flash("下热油锅！下拉铜勺浇油定型", 450, 106);
+      }
+    }
+
+    function doBaste() {
+      bastes++;
+      pourT = time;
+      fryLevel = clamp(fryLevel + 0.14, 0, 1);
+      impact(4);
+      sound("cook");
+      burst(450, 290, "oil", 18);
+      flash("热油浇头 " + bastes + " / 4", 450, 106);
+    }
+
+    function liftFish() {
+      if (phase !== "fry" || doneAt >= 0) return;
+      stopLoops();
+      const targetDist = Math.abs(fryLevel - 0.68);
+      const colorScore = clamp(Math.round(105 - targetDist * 190), 25, 100);
+      const basteBonus = Math.min(4, bastes) * 6;
+      s.fryLevel = fryLevel;
+      s.fryScore = clamp(Math.round(colorScore * 0.76 + basteBonus), 25, 100);
+      doneAt = time;
+      sound("cook");
+      flash(
+        fryLevel >= 0.54 && fryLevel <= 0.8
+          ? "金黄酥脆 · 完美起锅！"
+          : fryLevel < 0.54
+            ? "略欠火候"
+            : "稍稍炸过头了",
+        450,
+        106,
+      );
+    }
+
+    return {
+      down(x, y, id) {
+        if (doneAt >= 0) return;
+        if (phase === "dust") {
+          doDust();
+          return;
+        }
+        // Lift button
+        if (x >= 662 && x <= 864 && y >= 472 && y <= 552) {
+          liftFish();
+          return;
+        }
+        // Ladle pull
+        if (x >= 640 && y >= 150 && y <= 440) {
+          ladleDrag = id;
+          dragStartY = y;
+          pullAmt = 0;
+        } else {
+          // Convenient click on oil pot also triggers a baste if user taps
+          doBaste();
+        }
+      },
+      move(x, y, id) {
+        if (id !== ladleDrag) return;
+        pullAmt = clamp((y - dragStartY) / 110, 0, 1);
+      },
+      up(x, y, id) {
+        if (id !== ladleDrag) return;
+        ladleDrag = null;
+        if (pullAmt >= 0.35) doBaste();
+        pullAmt = 0;
+      },
+      space() {
+        if (doneAt >= 0) return;
+        if (phase === "dust") doDust();
+        else if (bastes < 4) doBaste();
+        else liftFish();
+      },
+      update(dt) {
+        if (doneAt >= 0) {
+          if (time - doneAt > 0.75) enter(4);
+          return;
+        }
+        if (phase === "fry") {
+          fryLevel = clamp(fryLevel + dt * 0.042, 0, 1);
+          modulate(1400 + fryLevel * 900, 0.14);
+          if (Math.random() < dt * 12)
+            burst(290 + Math.random() * 280, 310, "oil", 1);
+          if (fryLevel >= 0.99) liftFish();
+        }
+      },
+      draw() {
+        box(0, 0, 900, 600, wash(0, 600, "#bc8154", "#f8dca6", "#8c4f2b"));
+        if (phase === "dust") {
+          wood(80, 130, 740, 400, 24);
+          drawMandarinFishBody(450, 325, 1.04, {
+            scaledRatio: 1,
+            carveRatio: 1,
+            fryLevel: 0,
+          });
+          // White flour coat overlay
+          fade((dustCount / 6) * 0.65, () =>
+            oval(450, 325, 170, 76, "#fffef8"),
+          );
+          button(320, 466, 260, 64, "拍匀干淀粉 " + dustCount + "/6");
+          hud("拍粉裹衣", "裹粉进度 " + dustCount + " / 6", "点击或按空格抖粉");
+        } else {
+          // Deep amber oil wok
+          shadow(410, 342, 285, 155);
+          oval(410, 326, 276, 146, "#3a3d40", ink, 4);
+          oval(
+            410,
+            326,
+            254,
+            128,
+            glow(410, 320, 250, "#ffd45b", "#e88d1d", "#9e4914"),
+            ink,
+          );
+          // Bubbling oil rings
+          for (let i = 0; i < 12; i++) {
+            const bx = 220 + ((i * 87 + time * 24) % 380);
+            const by = 248 + ((i * 53) % 150);
+            const br = 5 + 6 * Math.abs(Math.sin(time * 5 + i));
+            oval(bx, by, br, br * 0.6, "#fff7cb80", "#f5a53080", 1.5);
+          }
+          drawMandarinFishBody(410, 316, 0.92, {
+            scaledRatio: 1,
+            carveRatio: 1,
+            fryLevel,
+            tailLift: clamp(bastes / 4, 0, 1),
+          });
+          // Oil pouring arc animation
+          if (time - pourT < 0.4) {
+            const p = (time - pourT) / 0.4;
+            fade(1 - p, () => {
+              shape(
+                `M685 240Q540 160 ${410 + (p - 0.5) * 90} 312`,
+                null,
+                "#ffbe2e",
+                14 * (1 - p * 0.5),
+              );
+            });
+          }
+          steam(410, 210, 130, 0.85);
+
+          // Copper oil ladle (pull down to baste)
+          const ly = 250 + pullAmt * 110;
+          at(758, ly, -0.35 - pullAmt * 0.35, () => {
+            wood(10, -8, 120, 18, 7);
+            oval(-14, 0, 36, 26, wash(-24, 48, "#f0b95b", "#9e5c21"), ink, 3);
+            oval(-14, -3, 25, 16, "#ffbe2e");
+          });
+          label("下拉铜勺浇油", 760, 412, 20);
+
+          // Golden crispness meter
+          box(662, 108, 202, 86, "#fff4d8", 14, ink);
+          label("金黄酥脆度", 763, 134, 19);
+          box(680, 158, 166, 18, "#e6d2a4", 9);
+          box(680 + 166 * 0.54, 158, 166 * 0.26, 18, "#6db548", 5);
+          oval(680 + 166 * fryLevel, 167, 8, 13, red, cream, 2);
+
+          button(
+            662,
+            472,
+            202,
+            76,
+            "起锅捞鱼",
+            fryLevel >= 0.52 ? red : "#8a7865",
+          );
+          hud(
+            "浇油定型 " + bastes + " / 4",
+            "油炸金黄 " + Math.round(fryLevel * 100) + "%",
+            "金黄区点击起锅",
+          );
+        }
+      },
+    };
+  }
+
+  // Stage 4: S-curve sweet & sour amber glaze pouring
+  function sauceStage() {
+    const s = runState;
+    const nodes = [];
+    for (let i = 0; i < 12; i++) {
+      const t = i / 11;
+      nodes.push({
+        x: 280 + t * 340,
+        y: 324 + Math.sin(t * pi * 2.2) * 58,
+        hit: false,
+      });
+    }
+    let pouring = null,
+      spoonX = 280,
+      spoonY = 260,
+      trail = [],
+      doneAt = -1;
+
+    function pourAt(x, y) {
+      spoonX = x;
+      spoonY = y;
+      trail.push({ x, y });
+      if (trail.length > 140) trail.shift();
+      let newHit = false;
+      for (const nd of nodes) {
+        if (!nd.hit && Math.hypot(x - nd.x, y - nd.y) < 42) {
+          nd.hit = true;
+          newHit = true;
+          burst(nd.x, nd.y, "#ff5533", 6);
+        }
+      }
+      if (newHit) {
+        sound("cook");
+        const count = nodes.filter((n) => n.hit).length;
+        s.sauceCoverage = count / nodes.length;
+        s.sauceScore = Math.round(s.sauceCoverage * 100);
+        if (count === nodes.length && doneAt < 0) {
+          doneAt = time;
+          impact(4);
+          flash("吱啦挂汁 · 撒松子青豆！", 450, 106);
+        }
+      }
+    }
+
+    return {
+      down(x, y, id) {
+        if (doneAt >= 0) return;
+        pouring = id;
+        pourAt(x, y);
+      },
+      move(x, y, id) {
+        if (id === pouring && doneAt < 0) pourAt(x, y);
+      },
+      up(x, y, id) {
+        if (id === pouring) pouring = null;
+      },
+      space() {
+        // Auto-advance next node for keyboard users
+        const next = nodes.find((n) => !n.hit);
+        if (next) pourAt(next.x, next.y);
+      },
+      update() {
+        if (doneAt >= 0 && time - doneAt > 0.9) {
+          enter(5);
+          return;
+        }
+        if (time >= 16) {
+          const count = nodes.filter((n) => n.hit).length;
+          s.sauceCoverage = count / nodes.length;
+          s.sauceScore = Math.round(s.sauceCoverage * 100);
+          enter(5);
+        }
+      },
+      draw() {
+        table();
+        porcelain(450, 326, 290, 162);
+        drawMandarinFishBody(450, 324, 1.0, {
+          scaledRatio: 1,
+          carveRatio: clamp(s.carveScore / 100, 0.3, 1),
+          fryLevel: s.fryLevel || 0.68,
+          sauceRatio: s.sauceCoverage,
+          tailLift: clamp(s.fryScore / 100, 0.3, 1),
+        });
+        // S-curve guide dots
+        c.save();
+        c.setLineDash([8, 8]);
+        const d =
+          "M" + nodes.map((n) => `${n.x.toFixed(0)} ${n.y.toFixed(0)}`).join("L");
+        line(d, "#fff4cf99", 4);
+        c.restore();
+        for (const nd of nodes) {
+          if (nd.hit) continue;
+          oval(nd.x, nd.y, 11, 11, "#e63c1eaa", cream, 2);
+        }
+        // Glossy poured sauce trail
+        if (trail.length > 1) {
+          const td =
+            "M" + trail.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L");
+          line(td, "#c92412cc", 18);
+          line(td, "#ff8b5ea0", 6);
+        }
+        if (s.sauceCoverage > 0.15) steam(450, 260, 150, s.sauceCoverage);
+
+        // Sauce ladle
+        at(spoonX + 26, spoonY - 34, pouring ? -0.58 : -0.22, () => {
+          wood(16, -6, 98, 16, 7);
+          oval(-8, 0, 30, 22, wash(-20, 40, "#e2a246", "#8c4c1c"), ink, 2.6);
+          oval(-8, -2, 21, 13, "#cf2815");
+        });
+        label("按住铜勺沿 S 形曲线浇满糖醋汁", 450, 528, 22);
+        hud(
+          "剩余 " + Math.max(0, Math.ceil(16 - time)) + " 秒",
+          "糖醋覆盖 " + s.sauceScore + "%",
+          "浇满自动撒松子青豆",
+        );
+      },
+    };
+  }
+
+  return {
+    id: "squirrel-fish",
+    index: 2,
+    name: "松鼠桂鱼",
+    cuisine: "苏帮名菜",
+    tagline: "逆鳞刮净 · 十字花刀 · 淋油定型 · 糖醋吱啦",
+    stageNames: ["刮鳞", "花刀", "油炸", "淋汁", "评分"],
+    tips: [
+      "按住从鱼尾向鱼头逆向搓刮去鳞，避开红鳃与背鳍",
+      "按住从鱼尾向鱼头逆向搓刮去鳞，避开红鳃与背鳍",
+      "按住从红点沿金色虚线一笔划过，刻出菱形花刀（或按空格）",
+      "先点击拍粉 6 次，下锅后下拉铜勺浇热油 4 次，金黄区点起锅",
+      "按住铜勺沿 S 形曲线均匀浇淋糖醋汁",
+      "点击再做一盘或返回菜谱挑战其他名菜",
+    ],
+    unlocked: true,
+    init,
+    rate,
+    drawDish,
+    drawIcon,
+    stages: [null, scaleStage, carveStage, fryStage, sauceStage],
+  };
+})();
+
+;
+/* === src/dishes/maoxuewang.js === */
+// Dish #3: 重庆毛血旺（川渝江湖）
+// 4 bespoke mini-games: swaying water-basin duck blood slicing -> slippery tripe catch + 7-beat "七上八下" blanching -> rotating wooden spice wheel -> heating & sweeping sizzling chili oil pour.
+
+function drawTripePiece(x, y, a, s = 1, cooked = 0) {
+  at(
+    x,
+    y,
+    a,
+    () => {
+      const col = colorAt(cooked, 0x5c5750, 0x7a5c47, 0xb8582c);
+      shape(
+        "M-34 -8Q-22 -24 0 -18Q24 -24 36 -4Q28 18 4 16Q-22 22 -34 -8Z",
+        wash(-20, 42, col, "#3a2d24"),
+      );
+      for (let i = -22; i <= 22; i += 11)
+        oval(i, Math.sin(i) * 4, 4, 2.6, "#fff2d944");
+    },
+    s,
+  );
+}
+
+const DISH_MAOXUEWANG = (() => {
+  const weights = [20, 30, 25, 25];
+  const ranks = [90, 75, 60];
+
+  function init() {
+    return {
+      bloodIntact: 0,
+      bloodScore: 0,
+      tripeCount: 0,
+      tripeScore: 0,
+      spiceScore: 0,
+      oilScore: 0,
+      oilPoured: 0,
+    };
+  }
+
+  function rate(s) {
+    const values = [
+      clamp(s.bloodScore, 0, 100),
+      clamp(s.tripeScore, 0, 100),
+      clamp(s.spiceScore, 0, 100),
+      clamp(s.oilScore, 0, 100),
+    ];
+    const total = Math.round(
+      values.reduce((acc, v, i) => acc + (v * weights[i]) / 100, 0),
+    );
+    return {
+      values,
+      total: clamp(total, 0, 100),
+      rank: "SABC"[ranks.filter((t) => total < t).length],
+      labels: ["鸭血完整", "毛肚脆嫩", "底料配比", "滚油激香"],
+      weights,
+      comments: {
+        S: "麻辣鲜香红油滚，正宗山城江湖味！",
+        A: "毛肚脆鸭血嫩，配两碗米饭刚好！",
+        B: "香是香，再拿捏准七上八下会更脆！",
+        C: "鸭血切碎底料乱了，重新开一盆吧！",
+      },
+    };
+  }
+
+  function drawDish(x, y, size, s, rank) {
+    at(
+      x,
+      y,
+      0,
+      () => {
+        const hot = rank === "S" || rank === "A";
+        if (hot) oval(0, 0, 290, 220, glow(0, 0, 290, "#ff994a77", "#ff662200"));
+        shadow(0, 26, 256, 150);
+        // Red glazed clay basin
+        oval(0, 12, 236, 146, "#8c1d13", ink, 4);
+        oval(0, 0, 236, 142, wash(-140, 280, "#d93d24", "#8c1d13"), ink, 4);
+        oval(
+          0,
+          4,
+          212,
+          122,
+          glow(0, 10, 210, "#e63c17", "#a61c0e", "#610f09"),
+          ink,
+          3,
+        );
+        // Duck blood cubes (reflects bloodIntact)
+        const blocks = Math.max(2, s.bloodIntact || 5);
+        for (let i = 0; i < blocks; i++) {
+          const a = i * 1.15 - 1.4;
+          const bx = Math.cos(a) * 105;
+          const by = Math.sin(a) * 52;
+          at(bx, by, a * 0.25, () => {
+            box(-24, -14, 48, 28, wash(-14, 28, "#8c1b1d", "#4f0b0e"), 5, ink, 2);
+            line("M-16 -8H12", "#ffb9b977", 2.5);
+          });
+        }
+        // Tripe pieces
+        const tripes = Math.max(2, s.tripeCount || 4);
+        for (let i = 0; i < tripes; i++) {
+          const a = i * 1.4 + 0.5;
+          drawTripePiece(Math.cos(a) * 62, Math.sin(a) * 36, a, 0.85, 0.85);
+        }
+        // Dried red chilies, sesame, scallions
+        for (let i = 0; i < 16; i++) {
+          const a = i * 2.39,
+            r = 28 + (i * 19) % 145;
+          at(Math.cos(a) * r, Math.sin(a) * r * 0.54, a, () => {
+            if (i % 3 === 0)
+              shape(
+                "M-16 0Q0 -9 16 2Q2 8 -16 0Z",
+                "#d62413",
+                ink,
+                1.4,
+              );
+            else if (i % 3 === 1) oval(0, 0, 5, 4, "#4b9e38", ink, 1);
+            else oval(0, 0, 3.2, 2.4, "#ffe9a8");
+          });
+        }
+        // Oil sheen arcs
+        line("M-150 20Q-110 74 -30 82M90 -56Q144 -34 166 2", "#fff2c299", 4.5);
+        steam(0, -48, 128, hot ? 1 : 0.4);
+      },
+      size,
+    );
+  }
+
+  function drawIcon(x, y, s = 1) {
+    at(
+      x,
+      y,
+      0,
+      () => {
+        oval(0, 6, 48, 28, "#b82516", ink, 2);
+        oval(0, 4, 41, 22, "#e03a16", ink, 1.5);
+        box(-18, -5, 16, 11, "#6b1115", 2, ink, 1.2);
+        box(4, 1, 16, 11, "#6b1115", 2, ink, 1.2);
+        oval(-6, 7, 9, 5, "#6b5444", ink, 1.2);
+        oval(12, -7, 4, 3, "#54a83b");
+      },
+      s,
+    );
+  }
+
+  // Stage 1: Swaying water basin duck blood slicing
+  function bloodStage() {
+    const s = runState;
+    let cuts = 0,
+      intact = 0,
+      scoreSum = 0,
+      lastCut = -1,
+      knifeY = 178,
+      doneAt = -1;
+
+    function swayAngle() {
+      return Math.sin(time * 2.55) * 0.29;
+    }
+
+    function slice() {
+      if (cuts >= 7 || time - lastCut < 0.25) return;
+      lastCut = time;
+      cuts++;
+      const tilt = Math.abs(swayAngle());
+      const perfect = tilt <= 0.065;
+      const good = tilt <= 0.135;
+      if (perfect || good) {
+        intact++;
+        scoreSum += perfect ? 100 : 74;
+        sound("cut", intact);
+        burst(450, 340, "#c8262b", 10);
+        flash(perfect ? "稳准整块！" : "轻切完整", 450, 104);
+      } else {
+        scoreSum += 22;
+        impact(6);
+        sound("hit");
+        burst(450, 340, "#851317", 22);
+        flash("水盆太晃，鸭血切碎了！", 450, 104);
+      }
+      s.bloodIntact = intact;
+      s.bloodScore = Math.round(scoreSum / cuts);
+      if (cuts >= 7) doneAt = time;
+    }
+
+    return {
+      down: slice,
+      space: slice,
+      update() {
+        knifeY =
+          time - lastCut < 0.18
+            ? mix(310, 178, (time - lastCut) / 0.18)
+            : 178 + Math.sin(time * 5) * 5;
+        if (doneAt >= 0 && time - doneAt > 0.7) enter(2);
+      },
+      draw() {
+        table();
+        const a = swayAngle();
+        // Swaying porcelain water basin
+        at(450, 368, a, () => {
+          shadow(0, 62, 236, 48);
+          shape(
+            "M-228 -30Q-210 92 0 96Q210 92 228 -30Z",
+            wash(-30, 130, "#fffdf0", "#b8d5ce"),
+          );
+          oval(0, -30, 228, 62, "#eaf6f3", ink, 3.5);
+          oval(0, -24, 206, 48, "#7fd0d499", "#4f9ca8", 2);
+          // Remaining duck blood slab
+          const remW = 240 * ((7 - cuts) / 7);
+          if (remW > 8) {
+            box(
+              -remW / 2,
+              -48,
+              remW,
+              54,
+              wash(-48, 54, "#9e1c22", "#590c11"),
+              8,
+              ink,
+              3,
+            );
+            line(`M${-remW / 2 + 12} -38H${remW / 2 - 14}`, "#ffaeae77", 4);
+          }
+        });
+        // Thin slicing knife overhead
+        at(450, knifeY, 0, () => {
+          shape(
+            "M-12 -64H12V36L0 52L-12 36Z",
+            wash(-64, 116, "#eef4f0", "#8e9a96"),
+          );
+          wood(-14, -124, 28, 66, 8);
+        });
+        // Water-level balance meter
+        box(270, 500, 360, 28, "#fff3d6", 14, ink);
+        box(450 - 44, 504, 88, 20, "#6db548", 8);
+        const px = 450 + (a / 0.29) * 155;
+        oval(px, 514, 10, 14, Math.abs(a) <= 0.08 ? "#3f8c30" : red, cream, 2);
+        label("等水盆摆回中间绿区点击或按空格切鸭血", 450, 554, 21);
+        hud(
+          "切块 " + cuts + " / 7",
+          "完整鸭血 " + intact + " 块",
+          "刀工 " + s.bloodScore + " 分",
+        );
+      },
+    };
+  }
+
+  // Stage 2: Catch slippery tripe + 7-beat "七上八下" hotpot blanching
+  function tripeStage() {
+    const s = runState;
+    let phase = "catch", // "catch" -> "blanch"
+      caught = 0,
+      phaseTime = 0,
+      beats = 0,
+      beatScoreSum = 0,
+      beatTimer = 0,
+      dipT = -1,
+      doneAt = -1;
+    const period = 1.12;
+    const fishes = Array.from({ length: 6 }, (_, i) => ({
+      x: 260 + (i % 3) * 185,
+      y: 250 + Math.floor(i / 3) * 140,
+      vx: (i % 2 ? 1 : -1) * (135 + i * 24),
+      vy: (i % 3 ? 1 : -1) * (95 + i * 18),
+      caught: false,
+    }));
+
+    function startBlanch() {
+      phase = "blanch";
+      phaseTime = 0;
+      beatTimer = 0;
+      s.tripeCount = Math.max(2, caught);
+      loopSound("sizzle");
+      flash("红汤滚了！看光圈节奏「七上八下」", 450, 104);
+    }
+
+    function doBlanchTap() {
+      if (phase !== "blanch" || beats >= 7) return;
+      const cycle = (beatTimer % period) / period; // ideal near 0.78..0.95 or 0..0.12
+      const err = Math.min(Math.abs(cycle - 0.84), Math.abs(cycle - 0.84 + 1));
+      const sc = err <= 0.14 ? 100 : err <= 0.25 ? 72 : 35;
+      beats++;
+      beatScoreSum += sc;
+      dipT = time;
+      sound("splash");
+      burst(450, 340, "#ff6830", 12);
+      flash(
+        (sc === 100 ? "七上八下 · 脆嫩！" : sc >= 70 ? "节拍不错" : "稍偏节拍") +
+          " " +
+          beats +
+          "/7",
+        450,
+        104,
+      );
+      const catchPart = Math.min(100, (caught / 5) * 100);
+      s.tripeScore = Math.round(catchPart * 0.35 + (beatScoreSum / beats) * 0.65);
+      if (beats >= 7) {
+        doneAt = time;
+        stopLoops();
+      }
+    }
+
+    return {
+      down(x, y) {
+        if (doneAt >= 0) return;
+        if (phase === "catch") {
+          let hit = false;
+          for (const f of fishes) {
+            if (!f.caught && Math.hypot(x - f.x, y - f.y) < 58) {
+              f.caught = true;
+              caught++;
+              hit = true;
+              sound("splash");
+              burst(f.x, f.y, "water", 12);
+              flash("抓到脆毛肚 " + caught + "/5", 450, 104);
+              break;
+            }
+          }
+          if (!hit) {
+            sound("wash");
+            burst(x, y, "water", 6);
+          }
+          if (caught >= 5) startBlanch();
+        } else {
+          doBlanchTap();
+        }
+      },
+      space() {
+        if (doneAt >= 0) return;
+        if (phase === "catch") {
+          const f = fishes.find((it) => !it.caught);
+          if (f) {
+            f.caught = true;
+            caught++;
+            sound("splash");
+            if (caught >= 5) startBlanch();
+          }
+        } else {
+          doBlanchTap();
+        }
+      },
+      update(dt) {
+        if (doneAt >= 0) {
+          if (time - doneAt > 0.7) enter(3);
+          return;
+        }
+        phaseTime += dt;
+        if (phase === "catch") {
+          for (const f of fishes) {
+            if (f.caught) continue;
+            f.x += f.vx * dt;
+            f.y += f.vy * dt;
+            if (f.x < 210 || f.x > 690) f.vx *= -1;
+            if (f.y < 190 || f.y > 460) f.vy *= -1;
+          }
+          if (phaseTime >= 8) startBlanch();
+        } else {
+          beatTimer += dt;
+          modulate(1350, 0.12);
+          if (phaseTime >= 11) {
+            stopLoops();
+            s.tripeScore = Math.round(
+              Math.min(100, (caught / 5) * 100) * 0.35 +
+                (beats ? beatScoreSum / beats : 35) * 0.65,
+            );
+            enter(3);
+          }
+        }
+      },
+      draw() {
+        table();
+        if (phase === "catch") {
+          // Wooden water tub
+          shadow(450, 344, 290, 180);
+          oval(450, 330, 286, 174, wash(156, 348, "#cc8c4b", "#7d4924"), ink, 4);
+          oval(450, 330, 260, 152, glow(450, 320, 260, "#a8e6e2", "#4aa6ab"), ink, 3);
+          for (const f of fishes) {
+            if (f.caught) continue;
+            drawTripePiece(
+              f.x,
+              f.y,
+              Math.atan2(f.vy, f.vx) + Math.sin(time * 8) * 0.2,
+              1.1,
+              0,
+            );
+          }
+          hud(
+            "剩余 " + Math.max(0, Math.ceil(8 - phaseTime)) + " 秒",
+            "抓到毛肚 " + caught + " / 5",
+            "点抓水桶里打滑的脆毛肚",
+          );
+        } else {
+          // Boiling Chongqing 9-grid red hotpot
+          shadow(450, 360, 255, 145);
+          oval(450, 348, 248, 138, "#474c4f", ink, 4);
+          oval(450, 348, 224, 118, glow(450, 348, 220, "#f24c1b", "#99170b"), ink, 3);
+          // Grid bars
+          line("M375 240V456M525 240V456M245 312H655M245 384H655", "#9ea6a3", 5);
+          // Shrinking rhythm ring
+          const cycle = (beatTimer % period) / period;
+          const r = mix(118, 26, cycle);
+          oval(450, 348, 44, 28, null, "#73e05c", 5);
+          oval(450, 348, r, r * 0.62, null, "#fff5cc", 4);
+          // Chopsticks holding tripe dipping in & up
+          const dip = time - dipT < 0.34 ? Math.sin(((time - dipT) / 0.34) * pi) : 0;
+          const ty = 235 + dip * 115;
+          drawTripePiece(450, ty, 0.12, 1.25, beats / 7);
+          line(`M454 ${ty - 6}L635 ${ty - 140}M444 ${ty - 2}L618 ${ty - 152}`, "#733719", 7);
+          steam(450, 280, 140, 0.9);
+          label("光圈缩入绿环瞬间点击或按空格「七上八下」", 450, 526, 22);
+          hud("七上八下 " + beats + " / 7", "毛肚份量 " + s.tripeCount + " 片", "脆嫩度 " + s.tripeScore);
+        }
+      },
+    };
+  }
+
+  // Stage 3: Rotating wooden spice wheel recipe picking
+  function spiceStage() {
+    const s = runState;
+    const wheelItems = [
+      { id: "chili", name: "干辣椒", col: "#cf2614", good: true },
+      { id: "pepper", name: "青花椒", col: "#5b8f38", good: true },
+      { id: "bad1", name: "焦糊渣", col: "#2e2927", good: false },
+      { id: "bean", name: "郫县豆瓣", col: "#9e2514", good: true },
+      { id: "garlic", name: "老姜蒜", col: "#f0d484", good: true },
+      { id: "chili", name: "干辣椒", col: "#cf2614", good: true },
+      { id: "bad2", name: "过量八角", col: "#523523", good: false },
+      { id: "pepper", name: "青花椒", col: "#5b8f38", good: true },
+    ];
+    const need = { chili: 2, pepper: 2, bean: 1, garlic: 1 };
+    const got = { chili: 0, pepper: 0, bean: 0, garlic: 0 };
+    let mistakes = 0,
+      doneAt = -1;
+
+    function itemPos(i) {
+      const a = time * 0.92 + (i * pi * 2) / wheelItems.length;
+      return { x: 350 + Math.cos(a) * 145, y: 344 + Math.sin(a) * 145, a };
+    }
+
+    function totalGot() {
+      return got.chili + got.pepper + got.bean + got.garlic;
+    }
+
+    function pickItem(item, px, py) {
+      if (doneAt >= 0) return;
+      if (!item.good || got[item.id] >= need[item.id]) {
+        mistakes++;
+        impact(5);
+        sound("hit");
+        burst(px, py, "#362b26", 12);
+        flash(!item.good ? "抓到焦糊杂料！" : item.name + "已经够了！", 450, 104);
+      } else {
+        got[item.id]++;
+        sound("cook");
+        burst(735, 344, gold, 12);
+        flash("投入 " + item.name + " 爆香！", 450, 104);
+      }
+      s.spiceScore = clamp(
+        Math.round((totalGot() / 6) * 100 - mistakes * 14),
+        15,
+        100,
+      );
+      if (totalGot() >= 6) doneAt = time;
+    }
+
+    return {
+      down(x, y) {
+        for (let i = 0; i < wheelItems.length; i++) {
+          const p = itemPos(i);
+          if (Math.hypot(x - p.x, y - p.y) < 48) {
+            pickItem(wheelItems[i], p.x, p.y);
+            return;
+          }
+        }
+      },
+      space() {
+        const neededIdx = wheelItems.findIndex(
+          (it) => it.good && got[it.id] < need[it.id],
+        );
+        if (neededIdx >= 0) {
+          const p = itemPos(neededIdx);
+          pickItem(wheelItems[neededIdx], p.x, p.y);
+        }
+      },
+      update() {
+        if (doneAt >= 0 && time - doneAt > 0.7) {
+          enter(4);
+          return;
+        }
+        if (time >= 18) enter(4);
+      },
+      draw() {
+        table();
+        // Rotating wooden spice wheel
+        shadow(350, 358, 212, 212);
+        oval(350, 344, 206, 206, wash(138, 412, "#e5b473", "#9b6030"), ink, 4);
+        oval(350, 344, 52, 52, "#734221", ink, 3);
+        for (let i = 0; i < wheelItems.length; i++) {
+          const p = itemPos(i);
+          const it = wheelItems[i];
+          oval(p.x, p.y, 42, 42, "#fff5db", ink, 2.5);
+          oval(p.x, p.y - 6, 18, 13, it.col, ink, 1.8);
+          label(it.name, p.x, p.y + 18, 15, ink);
+        }
+        // Right side oil wok + recipe checklist
+        box(612, 114, 250, 152, "#fff5db", 14, ink);
+        label("本锅底料配方", 737, 140, 20, red);
+        [
+          ["干辣椒", "chili"],
+          ["青花椒", "pepper"],
+          ["郫县豆瓣", "bean"],
+          ["老姜蒜", "garlic"],
+        ].forEach(([lbl, k], idx) => {
+          const y = 172 + idx * 24;
+          const ok = got[k] >= need[k];
+          label(
+            `${lbl} ${got[k]}/${need[k]}`,
+            737,
+            y,
+            17,
+            ok ? "#488538" : ink,
+          );
+        });
+        oval(735, 392, 115, 76, "#3a3e40", ink, 3.5);
+        oval(735, 392, 98, 62, glow(735, 392, 95, "#e63b17", "#85180c"), ink);
+        steam(735, 340, 72, 0.4 + totalGot() * 0.1);
+        hud(
+          "剩余 " + Math.max(0, Math.ceil(18 - time)) + " 秒",
+          "配料 " + totalGot() + " / 6",
+          "点转盘抓所需底料",
+        );
+      },
+    };
+  }
+
+  // Stage 4: Heat hot oil & sweep sizzling pour across chili basin
+  function oilPourStage() {
+    const s = runState;
+    let phase = "heat", // "heat" -> "pour"
+      oilTemp = 25,
+      heating = null,
+      pouring = null,
+      spoonX = 450,
+      zones = [false, false, false, false],
+      doneAt = -1;
+
+    function sweep(x) {
+      spoonX = clamp(x, 220, 680);
+      const zi = Math.floor(((spoonX - 220) / 460) * 4);
+      if (zi >= 0 && zi < 4 && !zones[zi]) {
+        zones[zi] = true;
+        impact(4);
+        sound("cook");
+        burst(278 + zi * 115, 340, "#ff5c26", 18);
+        const cnt = zones.filter(Boolean).length;
+        s.oilPoured = cnt / 4;
+        const tempQuality = clamp(100 - Math.abs(oilTemp - 82) * 2.2, 45, 100);
+        s.oilScore = Math.round(tempQuality * 0.45 + (cnt / 4) * 55);
+        if (cnt === 4 && doneAt < 0) {
+          doneAt = time;
+          stopLoops();
+          flash("滋啦——滚油激香出盆！", 450, 104);
+        }
+      }
+    }
+
+    return {
+      down(x, y, id) {
+        if (doneAt >= 0) return;
+        if (phase === "heat") {
+          heating = id;
+          loopSound("sizzle");
+        } else {
+          pouring = id;
+          sweep(x);
+        }
+      },
+      move(x, y, id) {
+        if (phase === "pour" && id === pouring && doneAt < 0) sweep(x);
+      },
+      up(x, y, id) {
+        if (phase === "heat" && id === heating) {
+          heating = null;
+          if (oilTemp >= 64) {
+            phase = "pour";
+            flash("油温滚烫！左右滑动均匀泼满辣子", 450, 104);
+          } else {
+            flash("油还不够烫，再按住烧一会儿", 450, 104);
+          }
+        }
+        if (id === pouring) pouring = null;
+      },
+      space() {
+        if (doneAt >= 0) return;
+        if (phase === "heat") {
+          oilTemp = 82;
+          phase = "pour";
+          loopSound("sizzle");
+        } else {
+          const next = zones.findIndex((z) => !z);
+          if (next >= 0) sweep(278 + next * 115);
+        }
+      },
+      update(dt) {
+        if (doneAt >= 0) {
+          if (time - doneAt > 0.9) enter(5);
+          return;
+        }
+        if (phase === "heat" && heating !== null) {
+          oilTemp = clamp(oilTemp + dt * 36, 0, 100);
+          modulate(1100 + oilTemp * 22, 0.14);
+          if (oilTemp >= 95) {
+            heating = null;
+            phase = "pour";
+            flash("油温已满！左右滑动泼油", 450, 104);
+          }
+        }
+      },
+      draw() {
+        table();
+        drawDish(450, 355, 0.96, s, s.oilPoured >= 1 ? "S" : "B");
+        if (phase === "heat") {
+          // Oil temp gauge + hold button
+          box(640, 128, 224, 118, "#fff4d8", 14, ink);
+          label("滚油温度 " + Math.round(oilTemp) + "%", 752, 158, 20);
+          box(662, 188, 180, 20, "#d8c49a", 10);
+          box(662 + 180 * 0.68, 188, 180 * 0.24, 20, "#6db548", 6);
+          oval(662 + 180 * (oilTemp / 100), 198, 9, 14, red, cream, 2);
+          button(
+            640,
+            280,
+            224,
+            78,
+            heating !== null ? "烧油中…" : "按住烧热滚油",
+            heating !== null ? "#e0551d" : red,
+          );
+          hud("第一步：烧滚热油", "油温 " + Math.round(oilTemp) + "%", "按住升温至绿区松手泼油");
+        } else {
+          // 4 pour zones across the chili surface
+          zones.forEach((z, i) => {
+            const zx = 278 + i * 115;
+            if (!z) oval(zx, 344, 34, 22, "#ffdf6644", "#fff5cc", 2.5);
+          });
+          // Oil ladle sweeping above basin
+          at(spoonX, 198, -0.52, () => {
+            wood(24, -8, 112, 18, 7);
+            oval(0, 0, 38, 26, wash(-24, 48, "#edb354", "#91531c"), ink, 3);
+            oval(0, -3, 28, 15, "#ff7d1a");
+          });
+          if (pouring !== null) {
+            line(`M${spoonX - 24} 214L${spoonX - 18} 342`, "#ff9d26dd", 9);
+          }
+          hud(
+            "第二步：滚油泼辣子",
+            "已泼 " + zones.filter(Boolean).length + " / 4 区",
+            "左右滑动把滚油泼遍干辣椒",
+          );
+        }
+      },
+    };
+  }
+
+  return {
+    id: "maoxuewang",
+    index: 3,
+    name: "重庆毛血旺",
+    cuisine: "川渝江湖",
+    tagline: "水盆抖切鸭血 · 七上八下毛肚 · 转盘底料 · 滚油泼辣",
+    stageNames: ["切血", "涮肚", "炒料", "泼油", "评分"],
+    tips: [
+      "等水盆晃回绿区再落刀切完整鸭血",
+      "等水盆晃回绿区时点击或按空格切出完整鸭血",
+      "先点抓木桶里的脆毛肚，再按红汤光圈节奏「七上八下」点 7 次",
+      "点旋转木盘抓取配方所需底料，避开焦糊渣和过量八角",
+      "先按住把热油烧至绿区，松手后左右滑动泼遍整盆辣椒",
+      "点击再做一盘或返回菜谱挑战其他名菜",
+    ],
+    unlocked: true,
+    init,
+    rate,
+    drawDish,
+    drawIcon,
+    stages: [null, bloodStage, tripeStage, spiceStage, oilPourStage],
+  };
+})();
+
+;
+/* === src/dishes/dongpoPork.js === */
+// Dish #4: 东坡肉（浙菜经典）
+// 4 bespoke mini-games: blowtorch even pigskin searing -> sequential straw-rope cross-tying & knot tightening -> tilting Shaoxing wine jug with inertia -> pulling wooden bellows for gentle simmer + flipping twice.
+
+function drawDongpoSquare(cx, cy, size, opts = {}) {
+  const {
+    sear = 0,
+    tied = false,
+    glaze = 0,
+    flipped = false,
+  } = opts;
+  at(
+    cx,
+    cy,
+    0,
+    () => {
+      const topCol = colorAt(
+        clamp(glaze + sear * 0.35),
+        0xe0a16b,
+        0xc76926,
+        0x8a2410,
+        0x4d1007,
+      );
+      const fatCol = colorAt(glaze, 0xfff0d4, 0xf7cf8a, 0xd98b41);
+      const leanCol = colorAt(glaze, 0xcf4f42, 0x9e3523, 0x6b1d12);
+      shadow(0, 74, 128, 34);
+      // 3D layered square belly block
+      box(-96, -54, 192, 118, leanCol, 16, ink, 3.2);
+      box(-94, -18, 188, 30, fatCol, 6, null);
+      box(-94, 24, 188, 22, fatCol, 6, null);
+      // Top braised skin
+      box(-96, -68, 192, 46, wash(-68, 46, topCol, "#5c170b"), 14, ink, 3.2);
+      // Mirror glaze highlight
+      if (glaze > 0.35) {
+        fade(clamp((glaze - 0.3) * 1.4), () => {
+          line("M-74 -52Q-12 -62 66 -50M-58 -36H22", "#fff8dcf0", 6);
+        });
+      }
+      // Cross-tied golden straw rope
+      if (tied) {
+        box(-99, -12, 198, 14, wash(-12, 14, "#f5d378", "#b58231"), 4, ink, 2);
+        box(-8, -71, 16, 138, wash(-71, 138, "#f5d378", "#b58231"), 4, ink, 2);
+        oval(0, -4, 16, 12, "#ebbd5b", ink, 2.2);
+        line("M-6 -4L-28 16M6 -4L28 14", "#d9a243", 5);
+      }
+      if (flipped) label("浸卤入味中", 0, 86, 17, "#9c401d");
+    },
+    size,
+  );
+}
+
+const DISH_DONGPO_PORK = (() => {
+  const weights = [20, 25, 25, 30];
+  const ranks = [90, 75, 60];
+
+  function init() {
+    return {
+      searScore: 0,
+      tieScore: 0,
+      wineScore: 0,
+      wineLevel: 0,
+      braiseScore: 0,
+      glaze: 0.25,
+    };
+  }
+
+  function rate(s) {
+    const values = [
+      clamp(s.searScore, 0, 100),
+      clamp(s.tieScore, 0, 100),
+      clamp(s.wineScore, 0, 100),
+      clamp(s.braiseScore, 0, 100),
+    ];
+    const total = Math.round(
+      values.reduce((acc, v, i) => acc + (v * weights[i]) / 100, 0),
+    );
+    return {
+      values,
+      total: clamp(total, 0, 100),
+      rank: "SABC"[ranks.filter((t) => total < t).length],
+      labels: ["炙皮去毛", "稻草捆扎", "黄酒控量", "文火收汁"],
+      weights,
+      comments: {
+        S: "红亮似玛瑙、筷夹颤巍巍，苏学士点赞！",
+        A: "酒香醇厚肥而不腻，配青菜绝佳！",
+        B: "入味了，火候再柔和些色泽更亮！",
+        C: "差点炖散或收糊，文火慢功再试一次！",
+      },
+    };
+  }
+
+  function drawDish(x, y, size, s, rank) {
+    at(
+      x,
+      y,
+      0,
+      () => {
+        const hot = rank === "S" || rank === "A";
+        if (hot) oval(0, 0, 285, 220, glow(0, 0, 285, "#ffe488aa", "#ffe48800"));
+        shadow(0, 48, 198, 76);
+        // Celadon lidded claypot bowl
+        shape(
+          "M-178 -10Q-160 112 0 118Q160 112 178 -10Z",
+          wash(-10, 130, "#a8cec0", "#4b7b72"),
+        );
+        oval(0, -10, 178, 66, "#d9ede3", ink, 3.5);
+        oval(0, -4, 152, 52, glow(0, 0, 150, "#6e1b0d", "#b54917"), ink, 2.5);
+        // Bok choy leaves garnish
+        leaf(-118, 22, -0.4, 0.9);
+        leaf(118, 22, 3.5, 0.9);
+        drawDongpoSquare(0, -16, 0.88, {
+          sear: clamp(s.searScore / 100),
+          tied: true,
+          glaze: clamp(s.glaze || 0.85, 0.25, 1),
+        });
+        steam(0, -82, 108, hot ? 1 : 0.35);
+      },
+      size,
+    );
+  }
+
+  function drawIcon(x, y, s = 1) {
+    at(
+      x,
+      y,
+      0,
+      () => {
+        oval(0, 10, 42, 20, "#9dc5b8", ink, 1.8);
+        drawDongpoSquare(0, 2, 0.24, { tied: true, glaze: 0.92 });
+      },
+      s,
+    );
+  }
+
+  // Stage 1: Dragging blowtorch to evenly sear pigskin bristles without burning
+  function searStage() {
+    const s = runState;
+    const spots = [];
+    for (let r = 0; r < 4; r++) {
+      for (let col = 0; col < 4; col++) {
+        spots.push({
+          x: 318 + col * 88,
+          y: 238 + r * 64,
+          heat: 0,
+        });
+      }
+    }
+    let dragging = null,
+      tx = 680,
+      ty = 260,
+      doneAt = -1;
+
+    function computeScore() {
+      let sum = 0;
+      for (const sp of spots) {
+        if (sp.heat < 0.5) sum += sp.heat * 100;
+        else if (sp.heat <= 1.25) sum += 100;
+        else sum += Math.max(20, 100 - (sp.heat - 1.25) * 110);
+      }
+      return Math.round(sum / spots.length);
+    }
+
+    return {
+      down(x, y, id) {
+        dragging = id;
+        tx = x;
+        ty = y;
+        loopSound("sizzle");
+      },
+      move(x, y, id) {
+        if (id === dragging) {
+          tx = x;
+          ty = y;
+        }
+      },
+      up(x, y, id) {
+        if (id === dragging) {
+          dragging = null;
+          stopLoops();
+        }
+      },
+      blur() {
+        dragging = null;
+        stopLoops();
+      },
+      space() {
+        // Keyboard sweep helper
+        const next = spots.find((sp) => sp.heat < 0.75);
+        if (next) {
+          next.heat = 0.85;
+          sound("cook");
+          s.searScore = computeScore();
+          if (spots.every((sp) => sp.heat >= 0.55) && doneAt < 0) doneAt = time;
+        }
+      },
+      update(dt) {
+        if (doneAt >= 0) {
+          if (time - doneAt > 0.7) {
+            stopLoops();
+            enter(2);
+          }
+          return;
+        }
+        if (dragging !== null) {
+          modulate(1500, 0.14);
+          for (const sp of spots) {
+            const d = Math.hypot(tx - 46 - sp.x, ty + 16 - sp.y);
+            if (d < 54) {
+              const prev = sp.heat;
+              sp.heat = Math.min(1.8, sp.heat + dt * 0.92);
+              if (prev < 1.25 && sp.heat >= 1.25) {
+                burst(sp.x, sp.y, "#2e241f", 8);
+                flash("停留太久烤糊了！快挪开", 450, 104);
+              }
+            }
+          }
+          s.searScore = computeScore();
+          if (spots.every((sp) => sp.heat >= 0.55)) {
+            doneAt = time;
+            stopLoops();
+            flash("猪皮金黄去毛完成！", 450, 104);
+          }
+        }
+        if (time >= 18) {
+          stopLoops();
+          s.searScore = computeScore();
+          enter(2);
+        }
+      },
+      draw() {
+        box(0, 0, 900, 600, wash(0, 600, "#75523e", "#402a20"));
+        // Wire grill grate
+        for (let x = 180; x <= 720; x += 45) line(`M${x} 165V490`, "#9ba3a6", 4);
+        for (let y = 175; y <= 485; y += 52) line(`M175 ${y}H725`, "#737a7d", 3);
+        // Large pigskin face up
+        shadow(450, 344, 214, 152);
+        box(252, 188, 396, 286, wash(188, 286, "#f7dcc0", "#dfb088"), 28, ink, 4);
+        // Heat spots & bristles
+        for (const sp of spots) {
+          const col = colorAt(
+            clamp(sp.heat / 1.4),
+            0xf7dcc0,
+            0xe09b4a,
+            0x9e4b19,
+            0x2d1d17,
+          );
+          oval(sp.x, sp.y, 44, 32, col);
+          if (sp.heat < 0.55) {
+            // Tiny bristles still visible
+            line(
+              `M${sp.x - 10} ${sp.y - 6}L${sp.x - 14} ${sp.y - 16}M${sp.x + 8} ${sp.y + 4}L${sp.x + 12} ${sp.y - 6}M${sp.x} ${sp.y + 8}L${sp.x - 3} ${sp.y - 2}`,
+              "#422a1d",
+              2,
+            );
+          } else if (sp.heat <= 1.25) {
+            star(sp.x, sp.y, 0.65);
+          }
+        }
+        // Hand-drawn kitchen blowtorch
+        at(tx, ty, -0.32, () => {
+          if (dragging !== null) {
+            shape(
+              "M-36 6Q-92 -12 -118 8Q-90 26 -36 14Z",
+              wash(-12, 36, "#ff7b1c", "#ffd647"),
+              null,
+            );
+            shape("M-36 8Q-68 2 -78 9Q-66 16 -36 12Z", "#8cf2ff", null);
+          }
+          box(-38, -2, 62, 20, "#667175", 6, ink, 2.5);
+          box(18, -14, 48, 84, wash(-14, 84, "#d45a2a", "#822712"), 12, ink, 3);
+        });
+        const okCount = spots.filter((sp) => sp.heat >= 0.55).length;
+        hud(
+          "剩余 " + Math.max(0, Math.ceil(18 - time)) + " 秒",
+          "已炙净 " + okCount + " / 16",
+          "匀速扫烤去毛，勿烤糊",
+        );
+      },
+    };
+  }
+
+  // Stage 2: Sequential straw-rope cross-tying & knot tightening
+  function tieStage() {
+    const s = runState;
+    const nodes = [
+      { x: 296, y: 318, lbl: "1 左" },
+      { x: 604, y: 318, lbl: "2 右" },
+      { x: 450, y: 196, lbl: "3 上" },
+      { x: 450, y: 446, lbl: "4 下" },
+      { x: 450, y: 318, lbl: "5 结" },
+    ];
+    let step = 0,
+      knots = 0,
+      pointer = null,
+      px = 450,
+      py = 318,
+      doneAt = -1;
+
+    function hitNode(x, y) {
+      if (doneAt >= 0) return;
+      if (step < nodes.length) {
+        const nd = nodes[step];
+        if (Math.hypot(x - nd.x, y - nd.y) < 54) {
+          step++;
+          sound("tie");
+          burst(nd.x, nd.y, gold, 8);
+          if (step === nodes.length) flash("绕绳完成！连点中心 3 下拉紧打结", 450, 104);
+        }
+      } else if (Math.hypot(x - 450, y - 318) < 76) {
+        knots++;
+        impact(4);
+        sound("tie", knots);
+        burst(450, 318, gold, 12);
+        if (knots >= 3) {
+          s.tieScore = clamp(Math.round(108 - time * 2.4), 55, 100);
+          doneAt = time;
+          flash("方肉捆扎紧实！", 450, 104);
+        }
+      }
+    }
+
+    return {
+      down(x, y, id) {
+        pointer = id;
+        px = x;
+        py = y;
+        hitNode(x, y);
+      },
+      move(x, y, id) {
+        if (id !== pointer) return;
+        px = x;
+        py = y;
+        if (step < nodes.length) hitNode(x, y);
+      },
+      up(x, y, id) {
+        if (id === pointer) pointer = null;
+      },
+      space() {
+        if (step < nodes.length) hitNode(nodes[step].x, nodes[step].y);
+        else hitNode(450, 318);
+      },
+      update() {
+        if (doneAt >= 0 && time - doneAt > 0.7) enter(3);
+        if (time >= 16 && doneAt < 0) {
+          s.tieScore = Math.round(((step + knots) / 8) * 100);
+          enter(3);
+        }
+      },
+      draw() {
+        table();
+        wood(120, 118, 660, 424, 24);
+        const squeeze = 1 - knots * 0.025;
+        at(450, 326, 0, () => {
+          drawDongpoSquare(0, 0, 1.32, { sear: 0.75, tied: false });
+        }, squeeze, 1 / squeeze);
+        // Straw rope segments completed
+        if (step >= 2)
+          box(316, 311, 268, 16, wash(311, 16, "#f7d97e", "#b58231"), 5, ink, 2.2);
+        if (step >= 4)
+          box(442, 232, 16, 178, wash(232, 178, "#f7d97e", "#b58231"), 5, ink, 2.2);
+        if (step > 0 && step < nodes.length && pointer !== null) {
+          const prev = nodes[step - 1];
+          line(`M${prev.x} ${prev.y}L${px} ${py}`, "#f5cf6e", 8);
+        }
+        // Highlight target node
+        if (step < nodes.length) {
+          const nd = nodes[step];
+          const p = 1 + 0.14 * Math.sin(time * 8);
+          oval(nd.x, nd.y, 26 * p, 26 * p, red, cream, 3);
+          label(nd.lbl, nd.x, nd.y, 17, cream);
+        } else {
+          // Center knot tightening button
+          oval(450, 318, 32 - knots * 3, 24 - knots * 2, "#f0bf54", ink, 3);
+          label("拉紧 " + knots + "/3", 450, 318, 16, ink);
+        }
+        hud(
+          "剩余 " + Math.max(0, Math.ceil(16 - time)) + " 秒",
+          step < nodes.length ? "按序绕稻草 " + step + "/5" : "拉紧打结 " + knots + "/3",
+          "顺红点绕绳再点中心打结",
+        );
+      },
+    };
+  }
+
+  // Stage 3: Claypot onion/ginger bed + inertial tilting Shaoxing wine jug
+  function wineStage() {
+    const s = runState;
+    let bedSteps = 0, // 0: add scallions/ginger, 1: place pork, 2: pour wine
+      pouring = null,
+      angle = 0,
+      level = 0,
+      doneAt = -1;
+
+    function finishPour() {
+      if (bedSteps < 2 || doneAt >= 0) return;
+      stopLoops();
+      const targetErr = Math.abs(level - 0.78);
+      s.wineLevel = level;
+      s.wineScore = clamp(Math.round(108 - targetErr * 250), 25, 100);
+      doneAt = time;
+      sound("cook");
+      flash(
+        level >= 0.68 && level <= 0.88
+          ? "滴水不加 · 黄酒精准到位！"
+          : level < 0.68
+            ? "黄酒偏少易干锅"
+            : "倒太多溢出来了！",
+        450,
+        104,
+      );
+    }
+
+    return {
+      down(x, y, id) {
+        if (doneAt >= 0) return;
+        if (bedSteps === 0) {
+          bedSteps = 1;
+          sound("dig");
+          burst(370, 380, "#64a844", 12);
+          flash("葱姜铺底完成，点砂锅放入方肉", 450, 104);
+          return;
+        }
+        if (bedSteps === 1) {
+          bedSteps = 2;
+          sound("cut");
+          flash("按住酒坛倒黄酒，在金色刻度区松手后盖盖", 450, 104);
+          return;
+        }
+        if (x >= 638 && x <= 858 && y >= 474 && y <= 550) {
+          finishPour();
+          return;
+        }
+        pouring = id;
+        loopSound("sizzle");
+      },
+      up(x, y, id) {
+        if (id === pouring) {
+          pouring = null;
+          stopLoops();
+        }
+      },
+      blur() {
+        pouring = null;
+        stopLoops();
+      },
+      space() {
+        if (doneAt >= 0) return;
+        if (bedSteps < 2) {
+          bedSteps++;
+          sound("dig");
+        } else if (level < 0.76) {
+          level = 0.78;
+          finishPour();
+        } else {
+          finishPour();
+        }
+      },
+      update(dt) {
+        if (doneAt >= 0) {
+          if (time - doneAt > 0.75) enter(4);
+          return;
+        }
+        if (bedSteps === 2) {
+          const targetAngle = pouring !== null ? -0.92 : 0;
+          angle = mix(angle, targetAngle, clamp(dt * 6.5));
+          if (angle < -0.35) {
+            const flow = (-angle - 0.35) * 0.42;
+            level = clamp(level + flow * dt, 0, 1.05);
+            modulate(620 + level * 420, 0.12);
+            if (level >= 1.04) finishPour();
+          }
+        }
+      },
+      draw() {
+        table();
+        // Cross-section view of traditional claypot
+        shadow(370, 466, 210, 48);
+        shape(
+          "M184 226Q194 468 370 472Q546 468 556 226Z",
+          wash(226, 250, "#b86b42", "#6b361e"),
+        );
+        // Inner cutaway
+        box(212, 242, 316, 206, "#4d2718", 22, ink, 3);
+        // Scallion & ginger bed
+        if (bedSteps >= 1) {
+          for (let i = 0; i < 6; i++)
+            box(228 + i * 48, 412, 42, 14, i % 2 ? "#599e3d" : "#f2cf7e", 6, ink, 1.6);
+        }
+        // Tied Dongpo square inside pot
+        if (bedSteps >= 2) {
+          drawDongpoSquare(370, 354, 0.84, { sear: 0.8, tied: true, glaze: 0.2 });
+        }
+        // Rising amber Shaoxing wine liquid
+        if (level > 0.01) {
+          const h = clamp(level, 0, 1) * 184;
+          box(
+            216,
+            444 - h,
+            308,
+            h,
+            wash(444 - h, h, "#f0a22ecc", "#9e4810dd"),
+            10,
+            null,
+          );
+          line(`M222 ${446 - h}H518`, "#ffe8a3aa", 3);
+        }
+        // Target golden fill band (68% - 88%)
+        const bandTop = 444 - 184 * 0.88;
+        const bandH = 184 * 0.2;
+        box(216, bandTop, 308, bandH, "#ffe26a28", 0, "#ffd859", 2.5);
+        label("最佳黄酒线", 278, bandTop + bandH / 2, 16, "#ffe99e");
+
+        // Shaoxing wine jug on right
+        if (bedSteps === 2) {
+          if (angle < -0.35) {
+            line("M592 238Q520 264 466 410", "#e69624dd", 11);
+          }
+          at(690, 265, angle, () => {
+            shadow(0, 88, 76, 22);
+            shape(
+              "M-36 -74H36L26 -42Q74 -16 68 54Q60 98 0 100Q-60 98 -68 54Q-74 -16 -26 -42Z",
+              wash(-74, 174, "#a65c32", "#592b15"),
+            );
+            box(-34, -20, 68, 68, red, 6, ink, 2);
+            label("花雕", 0, 14, 24, gold);
+          });
+          button(
+            638,
+            474,
+            220,
+            74,
+            "盖盖开炖",
+            level >= 0.45 ? red : "#877664",
+          );
+          hud(
+            "绍兴花雕黄酒",
+            "酒量 " + Math.round(level * 100) + "%",
+            "按住倒至金线后盖盖",
+          );
+        } else {
+          button(
+            612,
+            310,
+            234,
+            76,
+            bedSteps === 0 ? "1. 铺葱姜底" : "2. 放东坡肉",
+          );
+          hud("砂锅码料", "步骤 " + (bedSteps + 1) + " / 3", "点击右侧按钮铺好葱姜与方肉");
+        }
+      },
+    };
+  }
+
+  // Stage 4: Pull wooden bellows left/right for gentle simmer + flip meat twice
+  function braiseStage() {
+    const s = runState;
+    let heat = 42,
+      goodTime = 0,
+      flips = 0,
+      flipReadyAt = 5.5,
+      rodX = 152,
+      dragging = null,
+      lastRodX = 152,
+      lastKey = "",
+      finishAt = -1;
+
+    function pumpBellows(delta) {
+      const boost = clamp(Math.abs(delta) * 0.22, 0, 10);
+      if (boost > 1.2) {
+        heat = clamp(heat + boost, 0, 100);
+        if (Math.random() < 0.35) sound("bellows");
+      }
+    }
+
+    function tryFlip() {
+      if (flips < 2 && time >= flipReadyAt) {
+        flips++;
+        flipReadyAt = time + 5.2;
+        impact(4);
+        sound("splash");
+        burst(536, 308, gold, 14);
+        flash(
+          flips === 1
+            ? "第一次翻面 · 肉皮朝下浸卤！"
+            : "第二次翻面 · 大火收出镜面亮汁！",
+          450,
+          104,
+        );
+        if (flips === 2) finishAt = time + 2.6;
+      }
+    }
+
+    return {
+      down(x, y, id) {
+        if (x < 330 && y > 280) {
+          dragging = id;
+          lastRodX = x;
+          return;
+        }
+        if (x >= 350 && y >= 150 && y <= 460) tryFlip();
+      },
+      move(x, y, id) {
+        if (id !== dragging) return;
+        rodX = clamp(x, 82, 232);
+        pumpBellows(rodX - lastRodX);
+        lastRodX = rodX;
+      },
+      up(x, y, id) {
+        if (id === dragging) dragging = null;
+      },
+      space: tryFlip,
+      update(dt) {
+        // Keyboard alternating A/D pumps wooden bellows
+        if (keys.has("KeyA") || keys.has("ArrowLeft")) {
+          if (lastKey !== "L") {
+            lastKey = "L";
+            rodX = 96;
+            pumpBellows(36);
+          }
+        } else if (keys.has("KeyD") || keys.has("ArrowRight")) {
+          if (lastKey !== "R") {
+            lastKey = "R";
+            rodX = 216;
+            pumpBellows(36);
+          }
+        }
+        heat = clamp(heat - dt * 11.5, 0, 100);
+        const inZone = heat >= 45 && heat <= 68;
+        if (inZone) goodTime += dt;
+        s.glaze = clamp(0.25 + (time / 16) * 0.55 + flips * 0.14, 0, 1);
+        const simmerPart = clamp((goodTime / Math.max(1, time)) * 100, 0, 100);
+        s.braiseScore = clamp(Math.round(simmerPart * 0.65 + flips * 18), 25, 100);
+        if ((finishAt > 0 && time >= finishAt) || time >= 18) enter(5);
+      },
+      draw() {
+        box(0, 0, 900, 600, wash(0, 600, "#996443", "#593524"));
+        // Old wooden bellows on left
+        wood(38, 344, 212, 128, 12);
+        box(248, 392, 92, 24, "#593b29", 6, ink, 2.5);
+        // Sliding pull rod
+        box(rodX - 18, 398, 250 - (rodX - 18), 16, "#784c2a", 5, ink, 2);
+        oval(rodX - 16, 406, 22, 34, wash(372, 68, "#f0c678", "#9e5c28"), ink, 3);
+        label("左右拉风箱", 146, 502, 21, cream);
+
+        // Gentle simmer flames under claypot
+        fade(0.3 + 0.7 * (heat / 100), () => {
+          for (let i = 0; i < 7; i++) {
+            const fh = 18 + heat * 0.75 + Math.sin(time * 12 + i) * 6;
+            at(436 + i * 34, 466, 0, () =>
+              shape(
+                `M-16 0Q0 ${-fh} 16 0Z`,
+                wash(-fh, fh, "#9df4ff", "#ffb536", "#e04819"),
+                null,
+              ),
+            );
+          }
+        });
+        // Claypot simmering
+        shadow(538, 458, 186, 44);
+        shape(
+          "M382 268Q398 442 538 446Q678 442 694 268Z",
+          wash(268, 180, "#b86b42", "#6b361e"),
+        );
+        oval(538, 268, 156, 52, "#4a2215", ink, 3.5);
+        oval(538, 272, 138, 42, glow(538, 272, 135, "#7d200e", "#c24c17"), null);
+        drawDongpoSquare(538, 246 + Math.sin(time * 4) * 3, 0.74, {
+          sear: 0.85,
+          tied: true,
+          glaze: s.glaze,
+          flipped: flips > 0,
+        });
+        steam(538, 184, 118, 0.7 + (heat / 100) * 0.4);
+
+        // Flip prompt when ready
+        if (flips < 2 && time >= flipReadyAt) {
+          button(420, 488, 236, 68, "点击翻面浸卤 (" + (flips + 1) + "/2)");
+        }
+        // Gentle simmer gauge
+        box(718, 148, 152, 240, "#fff4d8", 14, ink);
+        label("文火微沸", 794, 178, 20);
+        box(778, 206, 32, 152, "#d8c39b", 12);
+        // Gentle green band (45-68%)
+        const zy = 206 + 152 * (1 - 0.68);
+        box(778, zy, 32, 152 * 0.23, "#6db548", 6);
+        oval(794, 206 + 152 * (1 - heat / 100), 22, 10, red, cream, 2);
+
+        hud(
+          finishAt > 0
+            ? "镜面收汁中…"
+            : "剩余 " + Math.max(0, Math.ceil(18 - time)) + " 秒",
+          "灶温 " + Math.round(heat) + "%（文火 45–68%）",
+          "翻面 " + flips + " / 2",
+        );
+      },
+    };
+  }
+
+  return {
+    id: "dongpo-pork",
+    index: 4,
+    name: "东坡肉",
+    cuisine: "浙菜经典",
+    tagline: "火枪炙皮 · 稻草十字捆 · 控角倒黄酒 · 拉风箱慢炖",
+    stageNames: ["炙皮", "捆肉", "倒酒", "慢炖", "评分"],
+    tips: [
+      "拖动喷枪匀速炙烤猪皮去毛，别在同一处久停烤糊",
+      "拖动喷枪匀速炙烤猪皮去毛，别在同一处久停烤糊",
+      "顺着红点拖线绕稻草十字捆肉，最后连点中心 3 下打结",
+      "先铺葱姜放方肉，再按住花雕酒坛倾倒至金色刻度线",
+      "左右拖动木风箱（或交替按 A/D）保持文火微沸，亮提示时点击翻面",
+      "点击再做一盘或返回菜谱挑战其他名菜",
+    ],
+    unlocked: true,
+    init,
+    rate,
+    drawDish,
+    drawIcon,
+    stages: [null, searStage, tieStage, wineStage, braiseStage],
+  };
+})();
+
+;
+/* === src/dishes/registry.js === */
+// 10-Dish Registry, localStorage best-score persistence, Recipe Hall UI, and shared dish result screen.
+
+const DISH_RECORDS_KEY = "shanye-kitchen-records-v1";
+
+function loadRecords() {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    return JSON.parse(localStorage.getItem(DISH_RECORDS_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRecord(dishId, total, rank) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const all = loadRecords();
+    const prev = all[dishId];
+    if (!prev || total > prev.total) {
+      all[dishId] = { total, rank };
+      localStorage.setItem(DISH_RECORDS_KEY, JSON.stringify(all));
+    }
+  } catch {}
+}
+
+function drawPorkBambooIcon(x, y, s = 1) {
+  at(
+    x,
+    y,
+    0,
+    () => {
+      oval(0, 8, 46, 22, "#fffef0", ink, 1.8);
+      oval(0, 6, 35, 14, "#b8551f");
+      box(-22, -6, 22, 11, "#d9572a", 3, ink, 1.2);
+      box(2, -4, 20, 10, "#ffda74", 3, ink, 1.2);
+      oval(-8, 8, 12, 6, "#cf4b3f", ink, 1.2);
+      oval(14, 7, 5, 3, "#4e9e3d");
+    },
+    s,
+  );
+}
+
+function drawComingSoonIcon(kind) {
+  return (x, y, s = 1) => {
+    at(
+      x,
+      y,
+      0,
+      () => {
+        oval(0, 8, 42, 20, "#f2e5c6", "#8c745b", 1.6);
+        if (kind === "cheungfun") {
+          box(-24, -4, 48, 12, "#fff8e8", 6, "#8c745b", 1.4);
+          box(-20, 6, 42, 10, "#fff8e8", 5, "#8c745b", 1.4);
+        } else if (kind === "duck") {
+          oval(0, 2, 24, 15, "#c97b42", "#8c745b", 1.5);
+        } else if (kind === "noodles") {
+          oval(0, 4, 28, 16, "#e6c88a", "#8c745b", 1.5);
+          line("M-18 2Q0 -6 18 2M-16 8Q0 2 16 8", "#9c7d5a", 1.8);
+        } else if (kind === "tofu") {
+          for (const [dx, dy] of [
+            [-14, -4],
+            [2, -6],
+            [-6, 6],
+            [10, 4],
+          ])
+            box(dx, dy, 12, 10, "#f7e7c4", 2, "#8c745b", 1.2);
+        } else if (kind === "xiaolongbao") {
+          for (const [dx, dy] of [
+            [-14, 4],
+            [14, 4],
+            [0, -4],
+          ])
+            oval(dx, dy, 12, 10, "#fff8e6", "#8c745b", 1.4);
+        } else {
+          for (const [dx, dy] of [
+            [-14, 2],
+            [4, -4],
+            [12, 6],
+          ])
+            oval(dx, dy, 12, 8, "#e6a345", "#8c745b", 1.4);
+        }
+      },
+      s,
+    );
+  };
+}
+
+const DISH_PORK_BAMBOO = {
+  id: "pork-bamboo",
+  index: 1,
+  name: RECIPE_PORK_BAMBOO.name,
+  cuisine: "山野家常",
+  tagline: "开船洗肉 · 快刀切肉 · 竹林挖笋 · 猛火翻炒",
+  stageNames: ["洗肉", "切肉", "挖笋", "翻炒", "评分"],
+  tips: [
+    "点击任意已解锁名菜开灶 · 按空格直接开做《五花肉炒笋》",
+    "左右拖动或按 A / D、← / → 移动，收集蓝色气泡，避开石块、紫泡和旋涡",
+    "刀尖对准琥珀色虚线时，点击或按空格下刀，也可直接竖划肉条",
+    "按住笋，蓄力到绿色区域松开。金笋算双份，碰石块扣 1.5 秒",
+    "按住左侧旋钮、空格、W 或 ↑ 升温 · 点锅、点工序牌或按 1–4 翻炒",
+    "点击再做一盘或返回菜谱挑战其他名菜",
+  ],
+  unlocked: true,
+  init: () => State.init(RECIPE_PORK_BAMBOO),
+  rate: (s) => State.rate(s, RECIPE_PORK_BAMBOO),
+  drawIcon: drawPorkBambooIcon,
+  stages: [null, washStage, cutStage, digStage, cookStage, resultStage],
+};
+
+const DISH_REGISTRY = [
+  DISH_PORK_BAMBOO,
+  DISH_SQUIRREL_FISH,
+  DISH_MAOXUEWANG,
+  DISH_DONGPO_PORK,
+  {
+    id: "shrimp-cheungfun",
+    index: 5,
+    name: "广式鲜虾肠粉",
+    cuisine: "广府茶点",
+    tagline: "石磨磨米浆 → 晃盘摊薄浆 → 蒸格丢虾仁 → 刮板推卷淋豉油",
+    unlocked: false,
+    drawIcon: drawComingSoonIcon("cheungfun"),
+  },
+  {
+    id: "peking-duck",
+    index: 6,
+    name: "北京烤鸭",
+    cuisine: "京味宫廷",
+    tagline: "打气筒鼓鸭皮 → 刷麦芽糖浆 → 挂炉控转上色 → 角度片鸭卷饼",
+    unlocked: false,
+    drawIcon: drawComingSoonIcon("duck"),
+  },
+  {
+    id: "lanzhou-noodles",
+    index: 7,
+    name: "兰州牛肉面",
+    cuisine: "西北面艺",
+    tagline: "摔打揉弹力面 → 双手一拉二折拉面 → 沸水甩干抛碗 → 舀汤摆料",
+    unlocked: false,
+    drawIcon: drawComingSoonIcon("noodles"),
+  },
+  {
+    id: "mapo-tofu",
+    index: 8,
+    name: "麻婆豆腐",
+    cuisine: "天府经典",
+    tagline: "托掌滑切嫩豆腐 → 盐水防碎焯捞 → 转磨现磨花椒 → 三遍推勺勾芡",
+    unlocked: false,
+    drawIcon: drawComingSoonIcon("tofu"),
+  },
+  {
+    id: "crab-xiaolongbao",
+    index: 9,
+    name: "蟹粉小笼包",
+    cuisine: "江南点心",
+    tagline: "擀中厚边薄皮 → 定量挖蟹粉冻 → 绕圆周捏18褶 → 竹笼听蒸汽出笼",
+    unlocked: false,
+    drawIcon: drawComingSoonIcon("xiaolongbao"),
+  },
+  {
+    id: "candied-sweet-potato",
+    index: 10,
+    name: "拔丝地瓜",
+    cuisine: "鲁菜甜品",
+    tagline: "旋转连贯削皮 → 滚刀切块防滚 → 熬糖变色精准停火 → 筷子拉金丝",
+    unlocked: false,
+    drawIcon: drawComingSoonIcon("sweetpotato"),
+  },
+];
+
+// Shared result stage for Dish #2 ~ #10
+function dishResultStage(dish) {
+  const res = dish.rate(runState);
+  saveRecord(dish.id, res.total, res.rank);
+  let stamped = false;
+  return {
+    space() {
+      enter(1);
+    },
+    down(x, y) {
+      if (x >= 452 && x <= 646 && y >= 478 && y <= 546) enter(1);
+      else if (x >= 664 && x <= 846 && y >= 478 && y <= 546) enter(0);
+    },
+    update() {
+      if (!stamped && time >= 0.38) {
+        stamped = true;
+        impact(5);
+        sound("end");
+        burst(531, 126, red, 10);
+      }
+    },
+    draw() {
+      table();
+      box(422, 27, 449, 542, "#fff6dd", 14, ink);
+      box(431, 36, 431, 524, null, 10, "#b0844c", 1.5);
+      box(25, 42, 371, 78, "#fff3d8", 12, ink);
+      label(dish.name, 210, 82, 46);
+      dish.drawDish(213, 310, 0.78, runState, res.rank);
+      box(21, 500, 383, 59, "#fff3d8", 12, ink);
+      label(res.comments[res.rank], 212, 530, 21);
+      const reveal = 1 - (1 - clamp(time / 0.6)) ** 3;
+      label(Math.round(res.total * reveal) + " 分", 707, 110, 54);
+      res.labels.forEach((name, i) => {
+        const y = 212 + i * 62;
+        label(name + " " + res.weights[i] + "%", 452, y, 18, ink, "left");
+        bar(598, y - 7, 186, (res.values[i] * reveal) / 100, "#669450");
+        label(Math.round(res.values[i] * reveal), 826, y, 20);
+      });
+      button(452, 478, 194, 68, "再做一盘");
+      button(664, 478, 182, 68, "回十菜大厅", "#50765a");
+      fade(time * 5, () =>
+        at(
+          528,
+          107,
+          -0.16,
+          () => {
+            box(-48, -48, 96, 96, red, 9);
+            box(-42, -42, 84, 84, null, 6, cream, 3);
+            label(res.rank, 0, 4, 80, cream);
+          },
+          time < 0.38
+            ? 1 + 2 * (1 - time / 0.38) ** 2
+            : 0.8 + 0.2 * easeOutBack(clamp((time - 0.38) * 5)),
+        ),
+      );
+    },
+  };
+}
+
+// Illustrated 2x5 Ten-Dish Recipe Hall
+function hallStage() {
+  const records = loadRecords();
+  const cardW = 160,
+    cardH = 212,
+    gapX = 14,
+    gapY = 18,
+    startX = 22,
+    startY = 122;
+
+  function cardRect(i) {
+    const col = i % 5,
+      row = Math.floor(i / 5);
+    return {
+      x: startX + col * (cardW + gapX),
+      y: startY + row * (cardH + gapY),
+      w: cardW,
+      h: cardH,
+    };
+  }
+
+  return {
+    space() {
+      selectDish(currentDish ? currentDish.id : "pork-bamboo", true);
+    },
+    down(x, y) {
+      for (let i = 0; i < DISH_REGISTRY.length; i++) {
+        const r = cardRect(i);
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+          const d = DISH_REGISTRY[i];
+          if (d.unlocked) {
+            sound("dig");
+            selectDish(d.id, true);
+          } else {
+            sound("hit");
+            flash(d.name + "（即将上线）：" + d.tagline, 450, 86);
+          }
+          return;
+        }
+      }
+    },
+    draw() {
+      table();
+      // Header banner
+      shadow(450, 62, 410, 44);
+      box(46, 22, 808, 78, wash(22, 78, "#fff8e0", "#eed8a8"), 16, ink, 3);
+      box(54, 30, 792, 62, null, 11, "#bd8753", 1.5);
+      label("山 野 小 灶  ·  十 道 名 菜 食 谱", 340, 62, 34, ink);
+      const unlockedCount = DISH_REGISTRY.filter((d) => d.unlocked).length;
+      box(646, 41, 178, 40, red, 20, ink, 2);
+      label("已解锁 " + unlockedCount + " / 10 道", 735, 62, 19, cream);
+
+      // 2x5 recipe cards
+      DISH_REGISTRY.forEach((d, i) => {
+        const r = cardRect(i);
+        const rec = records[d.id];
+        shadow(r.x + r.w / 2, r.y + r.h - 4, r.w * 0.52, 16);
+        box(
+          r.x,
+          r.y,
+          r.w,
+          r.h,
+          d.unlocked
+            ? wash(r.y, r.h, "#fff9e4", "#f0dbb0")
+            : wash(r.y, r.h, "#e6dcc5", "#cfc2a6"),
+          14,
+          d.unlocked ? ink : "#786452",
+          d.unlocked ? 2.8 : 2,
+        );
+        box(
+          r.x + 6,
+          r.y + 6,
+          r.w - 12,
+          r.h - 12,
+          null,
+          10,
+          d.unlocked ? "#c7995e" : "#a89880",
+          1.2,
+        );
+        // Dish number + cuisine pill
+        label("第" + d.index + "道 · " + d.cuisine, r.x + r.w / 2, r.y + 24, 13, d.unlocked ? "#914325" : "#786a5a");
+        // Mini hand-drawn dish icon
+        d.drawIcon(r.x + r.w / 2, r.y + 78, 1.05);
+        // Dish title
+        label(d.name, r.x + r.w / 2, r.y + 132, 21, d.unlocked ? ink : "#6e6154");
+        // Action / status pill
+        if (d.unlocked) {
+          box(r.x + 22, r.y + 158, r.w - 44, 34, wash(r.y + 158, 34, red, "#7d2715"), 17, ink, 2);
+          label(rec ? "最高 " + rec.total + "分" : "开灶做菜", r.x + r.w / 2, r.y + 176, 15, cream);
+          if (rec) {
+            at(r.x + r.w - 24, r.y + 30, -0.15, () => {
+              box(-15, -15, 30, 30, red, 5, cream, 1.8);
+              label(rec.rank, 0, 1, 21, cream);
+            });
+          }
+        } else {
+          box(r.x + 28, r.y + 160, r.w - 56, 30, "#a89882", 15);
+          label("即将上线", r.x + r.w / 2, r.y + 175, 14, "#f7f0e0");
+        }
+      });
+    },
+  };
+}
+
+;
+/* === src/main.js === */
+﻿const R = RECIPE_PORK_BAMBOO,
+  nav = document.querySelector("nav"),
+  footer = document.querySelector("footer"),
+  homeBtn = document.querySelector("#home");
+var runState;
+var currentDish = DISH_REGISTRY[0];
+let freeze = 0,
+  stage,
+  level,
+  time,
+  shake,
+  particles,
+  message,
+  keys = new Set();
+function selectDish(dishId, startNow = false) {
+  const found = DISH_REGISTRY.find((d) => d.id === dishId && d.unlocked);
+  if (!found) return;
+  currentDish = found;
+  if (startNow) enter(1);
+  else enter(0);
+}
+if (homeBtn) homeBtn.onclick = () => enter(0);
+function enter(n) {
+  if (n <= 1) runState = currentDish.init();
+  stopLoops();
+  freeze = 0;
+  level = n;
+  time = shake = 0;
+  particles = [];
+  message = null;
+  keys.clear();
+  if (homeBtn) homeBtn.hidden = n === 0;
+  if (n === 0) {
+    stage = hallStage();
+    const unlockedCount = DISH_REGISTRY.filter((d) => d.unlocked).length;
+    nav.innerHTML =
+      '<span class="on">十道名菜食谱</span><i></i><span>已解锁 ' +
+      unlockedCount +
+      "/10</span>";
+    footer.textContent =
+      "点击任意已解锁名菜开灶（10道小游戏全不重样）· 手机横屏体验更佳";
+  } else {
+    if (n === 5 && currentDish.id !== "pork-bamboo") {
+      stage = dishResultStage(currentDish);
+    } else {
+      stage = currentDish.stages[n]();
+    }
+    nav.innerHTML = currentDish.stageNames
+      .map(
+        (t, i) =>
+          '<span class="' +
+          (n === i + 1 ? "on" : n > i + 1 ? "done" : "") +
+          '">' +
+          t +
+          "</span>",
+      )
+      .join("<i></i>");
+    footer.textContent = currentDish.tips[n] || "";
+    if (n === 4 && currentDish.id === "pork-bamboo") loopSound("sizzle");
+  }
+}
+function hud(...items) {
+  box(0, 0, 900, 68, "#382116ee");
+  box(0, 66, 900, 2, gold);
+  items.forEach((v, i) =>
+    label(v, (900 * (i + 0.5)) / items.length, 37, 22, cream),
+  );
+}
+function flash(str, x = 450, y = 135) {
+  message = { str, x, y, t: 0.8 };
+}
+function impact(power = 6) {
+  freeze = 0.04;
+  shake = power;
+}
+function bar(x, y, w, v, color, h = 13) {
+  box(x, y, w, h, "#45271044", h / 2);
+  box(x, y, w * clamp(v), h, color, h / 2);
+}
+function burst(x, y, kind, count = 15) {
+  for (let i = 0; i < count; i++)
+    particles.push({
+      x,
+      y,
+      kind,
+      vx: Math.random() * 400 - 200,
+      vy: -90 - Math.random() * 225,
+      t: 0.62,
+    });
+}
+function effects(dt) {
+  for (const p of [...particles]) {
+    p.t -= dt;
+    p.x += dt * p.vx;
+    p.y += dt * p.vy;
+    p.vy += dt * 960;
+    if (p.kind === "pork" && p.y > 505 && p.vy > 0) {
+      p.t = 0;
+      burst(p.x, p.y, "water", 7);
+      sound("wash");
+      continue;
+    }
+    at(
+      p.x,
+      p.y,
+      p.t * 10,
+      () => {
+        if (p.kind === "pork") pork(-20, -12, 40, 24);
+        else if (p.kind === "dirt")
+          shape("M-5 0L-2 -6L6 -3L4 4L-3 3Z", "#996137", ink, 1);
+        else if (p.kind === "oil") line("M0 0L2 12", gold, 2);
+        else oval(0, 0, 3, 6, p.kind === "water" ? "#e4fffd" : p.kind);
+      },
+      clamp(p.t * 8),
+    );
+  }
+  particles = particles.filter((p) => p.t > 0);
+  if (message && (message.t -= dt) > 0) {
+    const { str, x, y, t } = message;
+    const size =
+      str.length * 23 + 36 > 860
+        ? Math.max(14, Math.floor((860 - 36) / str.length))
+        : 22;
+    const w = Math.min(860, str.length * (size + 1) + 36);
+    const cx = clamp(x, w / 2 + 12, 900 - w / 2 - 12);
+    box(cx - w / 2, y + t * 30 - 22, w, 44, "#25382eea", 22);
+    label(str, cx, y + t * 30, size, cream);
+  }
+}
+let last = performance.now();
+function frame(now) {
+  const elapsed = Math.min(0.08, (now - last) / 1000);
+  last = now;
+  const dt = Math.max(0, elapsed - freeze);
+  freeze = Math.max(0, freeze - elapsed);
+  time += dt;
+  shake *= Math.exp(-13 * dt);
+  stage.update?.(dt);
+  c.setTransform(dpi, 0, 0, dpi, 0, 0);
+  c.lineJoin = c.lineCap = "round";
+  box(0, 0, 900, 600, wash(0, 600, "#f8eed6", "#efe0bc"));
+  at(shake * Math.cos(time * 155), shake * Math.sin(time * 117), 0, () => {
+    stage.draw();
+    effects(dt);
+  });
+  fade(0.07, () => box(0, 0, 900, 600, paper));
+  if (time < 0.25) fade(1 - time * 4, () => box(0, 0, 900, 600, ink));
+  requestAnimationFrame(frame);
+}
+for (const type of ["down", "move", "up", "cancel", "lostpointercapture"]) {
+  canvas.addEventListener(
+    type === "lostpointercapture" ? type : "pointer" + type,
+    (e) => {
+      if (type === "down") {
+        unlock();
+        canvas.setPointerCapture(e.pointerId);
+      }
+      const b = canvas.getBoundingClientRect();
+      stage[type === "cancel" || type === "lostpointercapture" ? "up" : type]?.(
+        ((e.clientX - b.left) * 900) / b.width,
+        ((e.clientY - b.top) * 600) / b.height,
+        e.pointerId,
+      );
+    },
+  );
+}
+window.onkeydown = (e) => {
+  if (
+    ![
+      "KeyA",
+      "KeyD",
+      "ArrowLeft",
+      "ArrowRight",
+      "Space",
+      "KeyW",
+      "ArrowUp",
+      "Digit1",
+      "Digit2",
+      "Digit3",
+      "Digit4",
+    ].includes(e.code)
+  )
+    return;
+  e.preventDefault();
+  if (e.repeat) return;
+  unlock();
+  keys.add(e.code);
+  if (e.code.startsWith("Digit")) stage.step?.(Number(e.code.slice(-1)));
+  if (e.code === "Space") {
+    unlock();
+    stage.space?.();
+  }
+};
+window.onkeyup = (e) => keys.delete(e.code);
+window.onblur = () => {
+  keys.clear();
+  stage.blur?.();
+};
+enter(0);
+requestAnimationFrame(frame);
+
+</script>
+</html>
