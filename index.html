@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
   <meta charset="utf-8" /><meta
     name="viewport"
@@ -161,22 +161,9 @@ const RECIPE_PORK_BAMBOO = {
   loss: 55,
   grams: 45,
   minCuts: 4,
-  wash: { duration: 20, clean: 40, gain: 10, immune: 0.8 },
-  cut: { speed: 180, perfect: 10, good: 23 },
-  dig: {
-    duration: 20,
-    low: 0.48,
-    high: 0.88,
-    goal: 5,
-    penalty: 1.5,
-    goldChance: 0.13,
-  },
-  cook: {
-    duration: 18,
-    low: 55,
-    high: 78,
-    steps: ["下五花肉煸油", "下鲜笋爆炒", "加蒜末生抽", "颠勺出锅"],
-  },
+  wash: { duration: 30, clean: 40, gain: 10, immune: 0.8 },
+  dig: { duration: 22, goal: 5 },
+  cook: { steps: ["煸油", "爆笋", "淋生抽", "撒蒜椒", "颠锅收汁", "终极出锅"] },
   weights: [20, 15, 20, 20, 25],
   ranks: [90, 75, 60],
 };
@@ -194,6 +181,10 @@ const State = (() => {
   function init(r) {
     return prepare(
       {
+        squadCount: 0,
+        maxSquad: 0,
+        bestJump: 0,
+        moment: [],
         initialMeat: r.meat,
         remainingMeat: r.meat,
         cleanliness: r.wash.clean,
@@ -241,7 +232,7 @@ if (typeof module !== "undefined") module.exports = State;
 
 ;
 /* === src/audio.js === */
-﻿let audio,
+let audio,
   master,
   noiseBuffer,
   muted = false,
@@ -287,6 +278,7 @@ function sound(name, combo = 0) {
   if (!audio) return;
   const pitch = 1 + 0.045 * Math.min(combo, 10);
   const profiles = {
+    crack: [720, 63, 0.11, 4200],
     wash: [410, 1140, 0.19, 1900],
     hit: [148, 47, 0.23, 360],
     cut: [410 * pitch, 159 * pitch, 0.093, 1060 * pitch],
@@ -647,6 +639,500 @@ function rock() {
 }
 
 ;
+/* === src/engine.js === */
+﻿class TimeClock {
+  constructor() {
+    this.reset();
+  }
+  reset() {
+    this.timeScale = 1;
+    this.stop = this.slow = 0;
+  }
+  hitstop(seconds) {
+    this.stop = Math.max(this.stop, seconds);
+  }
+  slowMo(scale = 0.26) {
+    this.timeScale = scale;
+    this.slow = 0.35;
+  }
+  tick(real) {
+    const frozen = Math.min(real, this.stop);
+    this.stop -= frozen;
+    const scaled = Math.max(0, Math.min(real, this.slow) - frozen);
+    const dt = real - frozen - scaled * (1 - this.timeScale);
+    this.slow = Math.max(0, this.slow - real);
+    if (this.slow < 1e-8) this.timeScale = 1;
+    else if (this.slow < 0.06)
+      this.timeScale = mix(this.timeScale, 1, 1 - this.slow / 0.06);
+    return dt;
+  }
+}
+class ComboSystem {
+  constructor() {
+    this.reset();
+  }
+  reset() {
+    this.combo = this.maxCombo = 0;
+  }
+  hit() {
+    this.maxCombo = Math.max(this.maxCombo, ++this.combo);
+    return this.multiplier;
+  }
+  miss() {
+    this.combo = 0;
+  }
+  get fever() {
+    return this.combo >= 5;
+  }
+  get multiplier() {
+    return 1 + Math.min(10, this.combo) * 0.05 + (this.fever ? 0.2 : 0);
+  }
+}
+class MomentCards {
+  constructor(key = "shanye-kitchen-moments-v1") {
+    this.key = key;
+    this.reset();
+  }
+  reset() {
+    this.cards = [];
+  }
+  add(name) {
+    if (!this.cards.includes(name)) this.cards.push(name);
+  }
+  save(rank, total) {
+    let collection = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.key));
+      if (saved && typeof saved === "object" && !Array.isArray(saved))
+        collection = saved;
+    } catch {}
+    for (const name of this.cards) {
+      if (!(collection[name]?.total >= total))
+        collection[name] = { rank, total };
+    }
+    try {
+      localStorage.setItem(this.key, JSON.stringify(collection));
+    } catch {}
+    return Object.keys(collection).length;
+  }
+}
+const BakeCache = {
+  createOffscreen(w, h, drawFn) {
+    const surface = document.createElement("canvas");
+    surface.width = w;
+    surface.height = h;
+    drawFn(surface.getContext("2d"), w, h);
+    return surface;
+  },
+};
+const clock = new TimeClock(),
+  chain = new ComboSystem(),
+  moments = new MomentCards();
+
+;
+/* === src/cinemaArt.js === */
+const Cinema = (() => {
+  const bake = BakeCache.createOffscreen;
+  let seed = 493;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const grid = Float32Array.from({ length: 65536 }, rand);
+  function noise(x, y) {
+    const i = Math.floor(x),
+      j = Math.floor(y),
+      k = i + j * 257;
+    const u = x - i,
+      v = y - j;
+    return mix(
+      mix(grid[k & 65535], grid[(k + 1) & 65535], u),
+      mix(grid[(k + 257) & 65535], grid[(k + 258) & 65535], u),
+      v,
+    );
+  }
+  function pixels(w, h, sample) {
+    return bake(w, h, (g) => {
+      const img = g.createImageData(w, h);
+      if (!img) return;
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) img.data.set(sample(x, y), 4 * (x + w * y));
+      g.putImageData(img, 0, 0);
+    });
+  }
+  function flesh(mode) {
+    const colors =
+      mode === 1
+        ? [
+            [136, 55, 19],
+            [233, 161, 75],
+            [95, 32, 12],
+            [208, 109, 42],
+            [125, 42, 13],
+            [237, 172, 85],
+          ]
+        : [
+            [183, 116, 78],
+            [248, 218, 193],
+            [111, 24, 35],
+            [227, 162, 149],
+            [141, 39, 49],
+            [247, 211, 184],
+          ];
+    return pixels(256, 128, (x, y) => {
+      const v =
+        y +
+        9 * (noise(x / 52, y / 61) - 0.5) +
+        3 * Math.sin(x / 31 + y / 22) +
+        1.6 * noise(x / 9, y / 10);
+      const boundaries = [
+        114,
+        78 + 11 * Math.sin(x / 58),
+        45 + 6 * Math.sin(x / 32),
+        36,
+        14 + 10 * Math.cos(x / 47),
+      ];
+      const rim = Math.min(
+        y - 3 * noise(x / 13, 1),
+        126 - y - 3 * noise(x / 25, 2),
+        x - 4 * noise(3, y / 22),
+        253 - x - 3 * noise(4, y / 21),
+      );
+      if (rim < 0) return [0, 0, 0, 0];
+      let i = 0;
+      while (i < 5 && v < boundaries[i]) i++;
+      if (mode === 2)
+        return [
+          255,
+          118,
+          42,
+          i === 1 || i === 5 ? 210 * Math.exp(-rim / 14) : 0,
+        ];
+      const fiber =
+        (noise(x / 19, v * 1.4) - 0.5) * 26 +
+        (noise(x / 8, v * 0.38) - 0.5) * 21;
+      const light =
+        0.81 +
+        0.24 * noise(x / 67, v / 23) +
+        0.09 * Math.cos(x / 35) -
+        0.25 * Math.exp(-rim / 4);
+      const a = clamp((v - boundaries[i] + 2) / 4);
+      const rgb = colors[i].map(
+        (n, k) =>
+          (i < 5 ? mix(colors[i + 1][k], n, a) : n) * light +
+          fiber +
+          (rand() - 0.5) * 12,
+      );
+      return [...rgb, 255];
+    });
+  }
+  const raw = flesh(0),
+    cooked = flesh(1),
+    fatMaskCanvas = flesh(2);
+  function blur(draw) {
+    const src = bake(900, 600, draw);
+    return bake(900, 600, (g) => {
+      g.filter = "blur(6px)";
+      g.drawImage(src, 0, 0);
+    });
+  }
+  function leaf(g, x, y, s, a) {
+    g.save();
+    g.translate(x, y);
+    g.rotate(a);
+    g.scale(s, s);
+    g.fillStyle = rand() < 0.5 ? "#b53911" : "#ec8127";
+    g.fill(
+      new Path2D(
+        "M0 7L-11 4L-8 1L-14 -7L-5 -4L0 -16L4 -5L13 -8L9 0L12 3L1 7L0 14Z",
+      ),
+    );
+    g.fillStyle = "#ffbb65";
+    g.fillRect(0, -10, 0.55, 17);
+    g.restore();
+  }
+  const maple = bake(40, 40, (g) => leaf(g, 20, 20, 1.2, 0));
+  const foreground = blur((g) => {
+    for (let i = 0; i < 21; i++)
+      leaf(
+        g,
+        rand() * 112 + (i % 2) * 785,
+        rand() * 600,
+        rand() * 3,
+        rand() * 6,
+      );
+  });
+  function forest(bamboo) {
+    return blur((g) => {
+      const sky = g.createLinearGradient(0, 0, 300, 570);
+      sky.addColorStop(0, bamboo ? "#b1c4b9" : "#ffcf82");
+      sky.addColorStop(1, bamboo ? "#112620" : "#462114");
+      g.fillStyle = sky;
+      g.fillRect(0, 0, 900, 600);
+      for (let i = 0; i < 95; i++) {
+        g.save();
+        g.translate(rand() * 970, 0);
+        g.rotate(rand() * 0.4 - 0.2);
+        const w = rand() * 24 + 4;
+        g.fillStyle = bamboo ? "#0b281e88" : "#47221788";
+        g.fillRect(0, -100, w, 810);
+        for (let j = 0; j < 11; j++) {
+          g.fillStyle = "#d8ddb368";
+          g.fillRect(-2, j * 74, w + 4, 3);
+          if (!bamboo)
+            leaf(g, rand() * 180 - 90, rand() * 350, rand() * 3, rand() * 6);
+        }
+        g.restore();
+      }
+      for (let i = 0; i < 33; i++) {
+        g.fillStyle = bamboo ? "#eaffef0b" : "#ffde9630";
+        const x = rand() * 580 + 180;
+        g.fill(
+          new Path2D(
+            "M" + x + " 0l-380 600h" + rand() * 90 + "L" + (x + 8) + " 0Z",
+          ),
+        );
+      }
+    });
+  }
+  const grove = forest(true),
+    sunset = forest(false);
+  // Mist and distant banks are composited into the river once.
+  const distant = blur((g) => {
+    g.drawImage(grove, 0, 0, 900, 300);
+    g.globalCompositeOperation = "destination-in";
+    const fog = g.createLinearGradient(0, 0, 0, 216);
+    fog.addColorStop(0, "#ffffff99");
+    fog.addColorStop(1, "#ffffff00");
+    g.fillStyle = fog;
+    g.fillRect(0, 0, 900, 600);
+  });
+  const grade = bake(900, 600, (g) => {
+    const sun = g.createRadialGradient(580, 0, 10, 580, 0, 720);
+    sun.addColorStop(0, "#ffb54e");
+    sun.addColorStop(0.52, "#8b441e");
+    sun.addColorStop(1, "#131c28");
+    g.fillStyle = sun;
+    g.fillRect(0, 0, 900, 600);
+    for (let i = 0; i < 18; i++) {
+      const x = 470 + rand() * 240;
+      g.fillStyle = "#ffd8701a";
+      g.fill(new Path2D("M" + x + " 0l-420 600h60Z"));
+    }
+  });
+  const river = pixels(900, 600, (x, y) => {
+    const m = noise(x / 32, y / 83),
+      n = noise(x / 7 + m * 4, y / 39),
+      f = noise(x / 2 + n * 6, y / 16);
+    const bank = Math.min(x, 900 - x) < 46 + 86 * m;
+    const l = bank
+      ? (rand() * 21 + 42 * f) * n
+      : Math.max(0, f - 0.69) ** 2 * 790;
+    return bank
+      ? [7 + l * 0.56, 13 + l, 12 + l * 0.63, 255]
+      : [12 + 12 * m + l, 40 + 29 * m + l, 46 + 32 * m + l, 255];
+  });
+  const water = river.getContext("2d");
+  water.drawImage(distant, 0, 0);
+  for (let i = 0; i < 135; i++) {
+    const x = rand() * 128,
+      y = rand() * 600;
+    leaf(water, i % 2 ? x : 900 - x, y, rand() * 0.42, rand() * 6);
+  }
+  const board = pixels(900, 600, (x, y) => {
+    const v = y + 22 * noise(x / 210, y / 140) + 5 * Math.sin(x / 160 + y / 91);
+    const n =
+      20 * noise(x / 95, v / 7) +
+      14 * noise(x / 30, v) +
+      rand() * 12 +
+      6 * Math.sin(v * 2);
+    const l = clamp(1.2 - Math.hypot(x - 385, y - 225) / 650, 0.17, 1);
+    return [(47 + n) * l, (21 + n * 0.7) * l, (14 + n * 0.48) * l, 255];
+  });
+  const garlic = blur((g) => {
+    for (let i = 0; i < 7; i++) {
+      g.save();
+      g.translate(94 + rand() * 170, 90 + rand() * 68);
+      g.rotate(rand() * 5);
+      g.fillStyle = "#c9b695";
+      g.fill(new Path2D("M0 -35Q40 0 10 23Q-30 31 0 -35"));
+      g.restore();
+    }
+    g.rotate(-0.14);
+    g.fillStyle = "#bcd1d0a0";
+    g.fillRect(500, 170, 350, 46);
+  });
+  const stone = pixels(120, 90, (x, y) => {
+    const n = noise(x / 14, y / 12),
+      r = Math.hypot((x - 60) / 56, (y - 45) / 39);
+    const l = (1 - y / 99) * (20 + rand() * 41 + n * 50);
+    return [
+      l * 0.64,
+      l,
+      l * (n > 0.51 ? 0.48 : 0.93),
+      r < 0.84 + n * 0.23 ? 255 : 0,
+    ];
+  });
+  const soil = pixels(200, 94, (x, y) => {
+    const n = noise(x / 7, y / 6),
+      l = (rand() * 50 + 30 * n) * (1 - y / 99);
+    return [
+      24 + l,
+      16 + l * 0.7,
+      12 + l * 0.45,
+      Math.hypot((x - 100) / 98, (y - 47) / 42) < 0.9 + n * 0.13 ? 255 : 0,
+    ];
+  });
+  function drawRealisticPorkRibbon(
+    points,
+    { height = 48, z = 0, heat = 0 } = {},
+  ) {
+    const count = points.length - 1;
+    for (let i = 0; i < count; i++) {
+      const [x, y] = points[i],
+        [u, v] = points[i + 1],
+        w = 256 / count;
+      const h = height * (0.9 + 0.1 * Math.sin((pi * i) / count));
+      c.save();
+      c.transform((u - x) / w, (v - y) / w, 0, h / 128, x, y);
+      const strip = (tex, dy = 0) =>
+        c.drawImage(tex, i * w, 0, w, 128, 0, -64 + dy, w + 0.65, 128);
+      c.fillStyle = "#bb896b";
+      c.fillRect(0, 46, w + 1, 29);
+      c.fillStyle = "#f2c69b";
+      c.fillRect(0, 57, w + 1, 11);
+      if (heat < 1) strip(raw);
+      if (heat) fade(heat, () => strip(cooked));
+      if (z) {
+        c.globalCompositeOperation = "lighter";
+        fade(z * 0.58, () => strip(fatMaskCanvas));
+      }
+      c.restore();
+      line(
+        "M" + x + " " + (y - h * 0.47) + "L" + u + " " + (v - h * 0.47),
+        "#ffedc48a",
+        0.75,
+      );
+      if (i > 0 && (y - points[i - 1][1]) * (v - y) < 0)
+        oval(x, y - h * 0.41, 1.6, 0.85, "#fffdef");
+    }
+  }
+  function meat(x, y, w, h, a = 0, z = 0, heat = 0, bend = 0, phase = 0) {
+    at(x, y, a, () =>
+      drawRealisticPorkRibbon(
+        Array.from({ length: 10 }, (_, i) => [
+          w * (i / 9 - 0.5),
+          bend * Math.sin(i * 0.68 + phase),
+        ]),
+        { height: h, z, heat },
+      ),
+    );
+  }
+  // Different cuts have different curled edges and seared ends.
+  const profiles = [
+    new Path2D(
+      "M-36 -10Q-22 -15 -9 -12T31 -13L36 -7L33 10Q18 15 -1 12T-34 11Z",
+    ),
+    new Path2D("M-36 -13Q-15 -8 -3 -12T35 -11L33 13Q8 9 -16 14L-33 10Z"),
+    new Path2D("M-35 -10Q-24 -15 4 -11L32 -13L36 9Q21 15 -13 11L-35 13Z"),
+  ];
+  function slice(x, y, a, s, heat = 1) {
+    at(
+      x,
+      y,
+      a,
+      () => {
+        oval(2, 7, 39, 14, "#16090390");
+        const profile = profiles[Math.floor(Math.abs(a) * 4) % 3];
+        c.save();
+        c.translate(0, 3);
+        paint(profile, heat > 0.5 ? "#71300f" : "#dfb593");
+        c.restore();
+        c.clip(profile);
+        c.drawImage(raw, -37, -15, 74, 30);
+        fade(heat, () => c.drawImage(cooked, -37, -15, 74, 30));
+        paint(profile, null, heat > 0.5 ? "#6b250d" : "#ffd7b488", 2);
+        line("M-27 -9L-19 -10M3 -10L7 -10M16 7l4 -1", "#fff4ce", 1.1);
+        oval(-21, -7, 1.4, 0.8, "#fff5db");
+      },
+      s,
+    );
+  }
+  function shoot(x, y, a, s) {
+    at(
+      x,
+      y,
+      a,
+      () => {
+        shape(
+          "M-32 8Q-15 -9 30 -14L36 4Q12 13 -32 8",
+          wash(-14, 26, "#8f4616", "#ffe395", "#ecae4b", "#793913"),
+          null,
+        );
+        line("M-12 1L-7 7M1 -4L7 6M15 -8L21 4", "#95431280", 1.4);
+      },
+      s,
+    );
+  }
+  function steam(x, y) {
+    for (let i = 0; i < 22; i++) {
+      const p = (time * 0.54 + i * 0.137) % 1;
+      const X = x + Math.sin(i * 12 + p * 3) * 102,
+        Y = y - p * 148;
+      oval(
+        X,
+        Y,
+        42,
+        42,
+        glow(X, Y, 42, "rgba(255,251,237," + 0.09 * (1 - p) + ")", "#fff0"),
+      );
+    }
+  }
+  function header(title, detail) {
+    box(0, 0, 900, 76, wash(0, 76, "#030c10fa", "#030c1000"));
+    label(title, 32, 34, 25, cream, "left");
+    label(detail, 450, 35, 19, "#f6ce85");
+    label(
+      (chain.fever ? "微热 " : "连击 ") +
+        chain.combo +
+        "  ×" +
+        chain.multiplier.toFixed(2),
+      866,
+      35,
+      18,
+      cream,
+      "right",
+    );
+  }
+  function ring(x, y, r, p, color = gold) {
+    c.beginPath();
+    c.arc(x, y, r, -pi / 2, pi * 2 * clamp(p) - pi / 2);
+    c.lineWidth = 4;
+    c.strokeStyle = color;
+    c.stroke();
+  }
+  return {
+    raw,
+    cooked,
+    fatMaskCanvas,
+    meat,
+    drawRealisticPorkRibbon,
+    slice,
+    shoot,
+    steam,
+    header,
+    ring,
+    board,
+    garlic,
+    river,
+    foreground,
+    maple,
+    grade,
+    grove,
+    sunset,
+    stone,
+    soil,
+  };
+})();
+
+;
 /* === src/meal.js === */
 ﻿function garlic() {
   shape(
@@ -833,702 +1319,675 @@ function menu() {
 
 ;
 /* === src/stages/washStage.js === */
-﻿function stream() {
-  box(0, 0, 900, 600, wash(0, 600, "#2f8b8e", "#76cfc2"));
-  const bend = (y) => 32 * Math.sin(y / 115 - time * 1.24);
-  for (let i = 0; i < 110; i++) {
-    const y = ((i * 73 + time * (i % 2 ? 142 : 230)) % 710) - 95,
-      x = 114 + ((i * 193) % 665) + bend(y);
-    if (i % 3 === 0) oval(x, y, 19, 12, "#275d572d", "#d0fff536", 2);
-    else
-      at(x, y, 0, () =>
-        line(
-          "M0 0Q-15 39 4 78",
-          i % 4 ? "#f4ffff66" : "#1f686729",
-          i % 4 ? 1.6 : 21,
-        ),
-      );
-    if (i % 19 === 0) leaf(x, y, time + i, 0.53);
-  }
-  for (const side of [0, 1]) {
-    const bank = (y) => (side ? 802 + bend(y) : 98 + bend(y));
-    let d = "M" + (side ? 910 : -10) + " -10";
-    for (let y = -10; y <= 630; y += 10) d += "L" + bank(y) + " " + y;
-    d += "L" + (side ? 910 : -10) + " 630Z";
-    shape(d, "#dcb778", "#ecfff4", 11);
-    shape(d, null, "#806036", 3);
-    for (let i = 0; i < 27; i++) {
-      const y = ((i * 29 + time * 142) % 783) - 85,
-        x = bank(y) + (side ? 1 : -1) * (12 + ((i * 37) % 87));
-      at(x, y, i, () =>
-        oval(
-          0,
-          0,
-          17 + (i % 9),
-          13,
-          wash(-13, 26, "#faf0c5", "#897a59"),
-          "#614832",
-          2,
-        ),
-      );
-      if (i % 4 === 0)
-        for (let j = 0; j < 6; j++)
-          leaf(
-            x,
-            y,
-            -2.3 + j * 0.36 + 0.13 * Math.sin(time * 3 + i),
-            0.65 + j * 0.09,
-          );
-    }
-  }
-}
-function bubbles(soap) {
-  for (const [x, y, r] of [
-    [24, 14, 15],
-    [-24, -20, 13],
-    [15, -29, 9],
-    [0, 0, 31],
-  ]) {
-    oval(
-      x,
-      y,
-      r,
-      r,
-      glow(
-        x - 7,
-        y - 9,
-        r * 1.5,
-        soap ? "#ffa2de55" : "#99ffff88",
-        soap ? "#a75ccbd9" : "#008acabd",
-        soap ? "#ffb2ed" : "#afffff",
-      ),
-      "#eaffff",
-      2,
-    );
-    at(
-      x,
-      y,
-      0,
-      () => {
-        line("M-23 -7Q-20 -21 -6 -23", "#fffdf7", 5);
-        line("M4 25Q24 21 25 3", soap ? "#ffc8e5" : "#77fff3", 4);
-        oval(5, -21, 3, 3, cream);
-      },
-      r / 31,
-    );
-  }
-  if (!soap) star(25, -19, 1 + 0.4 * Math.sin(time * 8));
-}
-function whirl() {
-  oval(0, 0, 51, 33, glow(0, 0, 51, "#15364a", "#146e7a", "#90f8e9"));
-  at(
-    0,
-    0,
-    0,
-    () => {
-      for (let i = 0; i < 4; i++)
-        at(0, 0, time * 4 + (i * pi) / 2, () =>
-          line("M-5 6C-31 -15 18 -61 56 -20", "#b3f4ee", 3),
-        );
-    },
-    1,
-    0.65,
-  );
-}
 function washStage() {
-  const cfg = R.wash,
-    objects = [],
-    rings = [];
+  const A = Cinema,
+    s = () => runState;
   let x = 450,
-    vx = 0,
+    y = 390,
     drag,
-    goal,
-    immune = 0,
-    next = 0;
-  function move(px, py, id) {
-    if (id === drag) goal = clamp(px, 164, 736);
+    jump,
+    boost = 0,
+    squash = 0,
+    ripple = 0,
+    travel = 0;
+  const trail = [],
+    items = [],
+    lost = [];
+  for (let i = 0; i < 36; i++) {
+    items.push({
+      x: 450 + 210 * Math.sin(i * 1.8),
+      d: 100 + i * 166,
+      ice: true,
+    });
+    items.push({ x: 450 + 244 * Math.sin(i * 2.3 + 0.5), d: 184 + i * 166 });
+  }
+  function aim() {
+    return {
+      dx: clamp(drag.x - drag.u, -205, 205),
+      dist: clamp((drag.v - drag.y) * 1.5, 0, 220),
+    };
+  }
+  function release() {
+    if (!drag) return;
+    const { dx, dist } = aim();
+    drag = null;
+    if (dist < 22 || time >= R.wash.duration) return;
+    jump = { start: x, from: y, dx, dist, t: 0, duration: 0.47 + dist / 470 };
+    sound("splash");
+    burst(x, y, "water", 7);
+  }
+  function finale() {
+    const p = clamp((time - R.wash.duration) / 1.6),
+      arc = Math.sin(pi * p);
+    c.drawImage(A.sunset, 0, 0);
+    oval(
+      565,
+      205,
+      200,
+      200,
+      glow(565, 205, 200, "#fffadb", "#ffb43280", "#ffad2800"),
+    );
+    box(0, 390, 900, 210, wash(390, 210, "#75ab95", "#164c4d", "#051e27"));
+    const X = 220 + 445 * p,
+      Y = 427 - 222 * arc;
+    for (let i = 0; i < 18; i++) {
+      const u = X - 125 + i * 14;
+      line(
+        "M" + u + " " + Y + "q-25 86 -42 " + (393 - Y),
+        "#fcffeb55",
+        1 + (i % 3),
+      );
+      oval(u - 15, Y + 58 + ((i * 37 + p * 130) % 125), 1.6, 4, "#fff4c5b0");
+    }
+    c.save();
+    c.beginPath();
+    c.rect(0, 390, 900, 210);
+    c.clip();
+    fade(0.36, () => A.meat(X + 27, 439, 330, 54, 0.05, 0, 0, 9, p * 7));
+    for (let i = 0; i < 55; i++) {
+      const u = (i * 97 + time * 16) % 900,
+        v = 600 - ((i * 71 + p * 120) % 210);
+      oval(u, v, 1 + (i % 3), 1 + (i % 3), null, "#d9fff940", 0.8);
+    }
+    c.restore();
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, 900, 390);
+    c.clip();
+    A.meat(X, Y, 330, 114, (p - 0.5) * 1.14, 1, 0, 32, 1.5);
+    c.restore();
+    c.save();
+    c.beginPath();
+    c.rect(0, 390, 900, 210);
+    c.clip();
+    fade(0.62, () =>
+      A.meat(X + 12, Y + 6, 355, 101, (p - 0.5) * 1.14, 0, 0, 29, 1.5),
+    );
+    c.restore();
+    for (let i = 0; i < 34; i++)
+      oval(
+        (i * 139 + time * 34) % 930,
+        390 + Math.sin(i + time * 6) * 7,
+        37,
+        1.6,
+        "#ffe6ad9c",
+      );
+    c.drawImage(A.foreground, 0, 0);
   }
   return {
-    down(px, py, id) {
-      drag = id;
-      move(px, py, id);
+    down(u, v) {
+      if (!jump && !drag) drag = { x: u, y: v, u, v };
     },
-    move,
-    up(a, b, id) {
-      if (id === drag) drag = null;
+    move(u, v) {
+      if (drag && !drag.key) Object.assign(drag, { u, v });
+    },
+    up(u, v) {
+      if (drag && !drag.key) {
+        this.move(u, v);
+        release();
+      }
+    },
+    space() {
+      if (!jump && !drag) drag = { x: 0, y: 0, u: 0, v: 64, key: true };
+    },
+    releaseSpace() {
+      if (drag?.key) release();
     },
     blur() {
       drag = null;
     },
     update(dt) {
-      if (time >= cfg.duration) {
-        runState = State.prepare(runState, R);
-        enter(2);
+      if (time >= R.wash.duration) {
+        if (time >= R.wash.duration + 1.6) enter(2);
         return;
       }
-      const direction =
-        Number(keys.has("KeyD") || keys.has("ArrowRight")) -
-        Number(keys.has("KeyA") || keys.has("ArrowLeft"));
-      const desired =
-        drag != null ? clamp((goal - x) * 14, -810, 810) : direction * 455;
-      vx = mix(vx, desired, 1 - Math.exp(-dt * 17));
-      x = clamp(x + vx * dt, 164, 736);
-      immune -= dt;
-      if (time >= next) {
-        next += 0.84;
-        const lane = Math.floor(Math.random() * 5);
-        objects.push(
-          { x: 190 + 130 * lane, y: 22, k: 0 },
-          {
-            x: 190 + 130 * ((lane + 1 + Math.floor(Math.random() * 4)) % 5),
-            y: 22,
-            k: 1 + Math.floor(Math.random() * 3),
-          },
-        );
-      }
-      for (const o of objects) {
-        if (o.used) continue;
-        o.y += dt * (225 + time * 3);
-        if (o.k === 2 && Math.hypot(o.x - x, o.y - 485) < 135)
-          vx += (o.x - x) * dt * 22;
-        if (Math.abs(o.x - x) > 68 || Math.abs(o.y - 485) > 52) continue;
-        o.used = true;
-        rings.push({ x, y: 485, start: time });
-        burst(x, 480, "water");
-        if (!o.k) {
-          runState.cleanliness = Math.min(100, runState.cleanliness + cfg.gain);
-          sound("wash");
-        } else if (immune <= 0) {
-          const before = runState.remainingMeat;
-          runState = State.collide(runState, R);
-          immune = cfg.immune;
-          impact();
-          const lost = before - runState.remainingMeat;
-          if (lost) {
-            flash("肉量 −" + lost + " 克", x, 370);
-            burst(x, 454, "pork", 2);
+      const steer = +keys.has("ArrowRight") - keys.has("ArrowLeft");
+      if (drag?.key) drag.v = Math.min(145, drag.v + dt * 170);
+      boost = Math.max(0, boost - dt);
+      squash = Math.max(0, squash - dt);
+      ripple = Math.max(0, ripple - dt);
+      travel += dt * (162 + boost * 385);
+      if (jump) {
+        jump.t = Math.min(1, jump.t + dt / jump.duration);
+        x = clamp(jump.start + jump.dx * jump.t, 145, 755);
+        y = mix(jump.from, 390 - jump.dist, jump.t);
+        if (jump.t === 1) {
+          const error = Math.hypot(x - jump.start - jump.dx, 238 - y);
+          s().bestJump = Math.max(s().bestJump, Math.round(jump.dist));
+          if (error < 17) {
+            boost = 0.64;
+            chain.hit();
+            flash("完美压水花！");
+            moments.add("飞跃压水花");
           }
+          ripple = 0.55;
+          burst(x, y, "water", boost ? 21 : 8);
+          sound("wash");
+          jump = null;
+        }
+      } else {
+        if (!drag || drag.key) x = clamp(x + steer * dt * 310, 145, 755);
+        y = Math.min(390, y + dt * 176);
+      }
+      for (const item of items) {
+        item.y = 390 + travel - item.d;
+        if (
+          item.done ||
+          Math.hypot(x - item.x, y - item.y) > 49 ||
+          (jump && jump.t < 0.93)
+        )
+          continue;
+        item.done = true;
+        if (item.ice) {
+          s().squadCount = Math.min(6, s().squadCount + 1);
+          s().maxSquad = Math.max(s().maxSquad, s().squadCount);
+          s().cleanliness = Math.min(
+            100,
+            s().cleanliness +
+              Math.round(
+                R.wash.gain * chain.hit() * (1 + s().squadCount * 0.1),
+              ),
+          );
+          if (s().squadCount >= 3) moments.add("鱼群洄游领队");
+          sound("dig");
+          burst(x, y, "water", 5);
+        } else if (!squash) {
+          if (s().squadCount) {
+            s().squadCount--;
+            moments.add("暗礁贴脸王");
+          } else {
+            runState = State.collide(s(), R);
+            moments.add("孤胆五花肉");
+          }
+          lost.push({ x, y, t: 0 });
+          squash = 0.32;
+          shake = 8;
+          chain.miss();
           sound("hit");
+          flash("啪叽！", x, y - 98);
         }
       }
+      trail.unshift({ x, y, t: time });
+      while (trail.at(-1).t < time - 1.1) trail.pop();
+      for (const l of lost)
+        if (l.t < 0.56 && (l.t += dt) >= 0.56)
+          burst(l.x + 116, l.y + 57, "water", 8);
     },
     draw() {
-      stream();
-      for (const o of objects)
-        if (!o.used && o.y < 670)
-          at(o.x, o.y, 0, () => {
-            if (o.k === 1) {
-              oval(0, 8, 49, 28, null, "#ffa0d499", 6);
-              oval(0, 8, 54, 31, null, "#ffed8488", 3);
-              rock();
-            } else if (o.k === 2) whirl();
-            else bubbles(o.k === 3);
-          });
-      for (const ring of rings) {
-        const t = time - ring.start;
-        if (t < 0.55)
-          fade(1 - t / 0.55, () =>
-            oval(ring.x, ring.y, 35 + t * 145, 15 + t * 70, null, cream, 3),
-          );
+      if (time >= R.wash.duration) return finale();
+      c.drawImage(A.river, 0, 0);
+      for (let i = 0; i < 98; i++) {
+        const u = 113 + ((i * 193) % 675),
+          v = (i * 71 + travel * 1.34) % 640;
+        line("M" + u + " " + v + "l-3 " + ((i % 25) + 5), "#c3f6ed38", 0.8);
+        if (i % 13 === 0)
+          at(u, v, time + i, () => c.drawImage(A.maple, -16, -16, 32, 32));
       }
-      const s = runState,
-        ratio = s.remainingMeat / s.initialMeat;
-      at(x, 484 + 3 * Math.sin(time * 5), clamp(vx / 850, -0.28, 0.28), () => {
-        for (const side of [-1, 1])
-          at(
-            0,
-            0,
-            0,
-            () => {
-              for (let i = 0; i < 4; i++) {
-                const t = (time * 2 + i * 0.25) % 1;
-                fade(1 - t, () =>
-                  at(55 + t * 57, t * 88, 0, () =>
-                    line("M0 0Q4 25 26 42", "#edffff", 6),
-                  ),
-                );
-              }
-            },
-            side,
-            1,
-          );
-        fade(immune > 0 && Math.floor(immune * 14) % 2 ? 0.45 : 1, () => {
-          shadow(0, 29, 88, 28);
-          shape(
-            "M-69 -6Q-65 48 0 45Q64 46 69 -6Z",
-            wash(-5, 54, "#eda954", "#804721"),
-          );
-          for (let j = -3; j <= 3; j++)
-            line("M" + j * 17 + " 9l" + -j * 2 + " 26", "#79401e");
-          oval(0, -5, 69, 32, "#f5c46e", ink);
-          oval(0, -5, 60, 25, "#845134", ink);
-          const w = 114 * ratio;
-          pork(-w / 2, -52, w, 67, 0, ratio < 1);
-          fade((100 - s.cleanliness) / 85, () => {
-            for (let i = 0; i < 9; i++)
-              oval(((i % 3) - 1) * w * 0.3, -32 + i * 4, 7, 5, "#62432e");
-          });
-          fade(s.cleanliness / 100, () => star(-w * 0.33, -44, 0.86));
-        });
-      });
-      hud(
-        "航程 " + Math.floor((time / cfg.duration) * 100) + "%",
-        s.remainingMeat + " 克 · " + Math.round(ratio * 100) + "%",
-        "洁净度 " + s.cleanliness + "%",
+      for (const o of items)
+        if (!o.done && o.y > -70 && o.y < 670) {
+          if (o.ice)
+            at(o.x, o.y, 0.28, () => {
+              oval(0, 0, 42, 42, glow(0, 0, 42, "#74ffffb0", "#67faff00"));
+              shape(
+                "M0 -20L13 -3L5 15L-9 12L-13 -6Z",
+                wash(-20, 35, "#fff", "#5ce4de", "#236887"),
+                "#bfffff",
+                1,
+              );
+              line("M0 -20L-4 3L5 15M-4 3L13 -3", "#fff", 1);
+            });
+          else {
+            oval(o.x, o.y + 6, 52, 38, null, "#abc7ba77", 2);
+            c.drawImage(A.stone, o.x - 60, o.y - 45);
+          }
+        }
+      c.drawImage(A.foreground, 0, 0);
+      c.save();
+      c.globalCompositeOperation = "screen";
+      fade(0.06 + 0.78 * clamp((time / R.wash.duration - 0.75) * 4), () =>
+        c.drawImage(A.grade, 0, 0),
       );
-      bar(0, 66, 900, time / cfg.duration, gold, 5);
+      c.restore();
+      for (let i = s().squadCount; i; i--) {
+        const q = trail.find((p) => p.t <= time - i * 0.14) || trail.at(-1);
+        A.meat(
+          q.x + 15 * Math.sin(time * 6 - i),
+          q.y + 47 + i * 25,
+          39,
+          17,
+          -pi / 2,
+          0,
+          0,
+          4,
+          time * 7 - i,
+        );
+      }
+      if (drag || jump) {
+        const a = jump || aim(),
+          start = jump ? jump.start : x;
+        const u = start + a.dx;
+        A.ring(u, 238, 17 + 29 * (1 - (jump?.t || 0)), 1);
+        oval(u, 238, 5, 5, gold);
+        if (drag) {
+          for (let i = 1; i <= 14; i++) {
+            const p = i / 14;
+            oval(
+              x + p * a.dx,
+              y + (390 - y - a.dist) * p - 42 * Math.sin(pi * p),
+              2,
+              2,
+              cream,
+            );
+          }
+          oval(u, 390 - a.dist, 23, 11, null, cream, 2);
+        }
+      }
+      if (!jump) {
+        for (let k = -1; k <= 1; k += 2) {
+          for (let j = 0; j < 4; j++)
+            at(x + k * (23 + j * 3), y - 27 + j * 7, -k * 0.22, () => {
+              line("M0 0Q" + k * 8 + " 28 0 " + (66 + j * 14), "#c3f6ed55", 1);
+            });
+        }
+      }
+      const z = jump ? Math.sin(pi * jump.t) : 0;
+      if (ripple)
+        oval(x, y, 82 - ripple * 91, 44 - ripple * 48, null, "#c8ffff99", 2);
+      oval(
+        x + z * 30,
+        y + 15 + z * 40,
+        26 - z * 7,
+        57 - z * 15,
+        z ? "#001a2060" : "#001315bb",
+      );
+      A.meat(
+        x,
+        y,
+        108 + z * 46 - squash * 155,
+        44 + z * 16 + squash * 64,
+        -pi / 2 + (jump ? jump.dx / 380 : 0),
+        z,
+        0,
+        9 + z * 8,
+        time * 6,
+      );
+      for (const l of lost)
+        if (l.t < 0.56)
+          A.meat(
+            l.x + l.t * 207,
+            l.y + 102 * l.t - 82 * Math.sin(l.t * 5.61),
+            48,
+            19,
+            l.t * 13,
+          );
+      A.header(
+        "洄游  /  " + s().remainingMeat + " g",
+        "洁净 " + s().cleanliness + "   ·   尾队 " + s().squadCount + " / 6",
+      );
+      box(0, 597, (900 * time) / R.wash.duration, 3, gold);
+      if (time < 4 && !drag && !jump)
+        label("向下拉弓  ·  让白圈对准金心", 450, 535, 21, cream);
     },
   };
 }
 
 ;
 /* === src/stages/cutStage.js === */
-﻿function cleaver() {
-  shadow(13, 12, 54, 15);
-  at(-26, -97, -1.28, () => {
-    wood(-20, -116, 35, 115, 12);
-    for (const y of [-94, -41]) {
-      oval(-3, y, 7, 7, "#cf8435", ink, 2);
-      oval(-5, y - 2, 3, 3, shine);
-    }
-    box(-24, -18, 41, 19, "#bd874b", 4, ink);
-  });
-  shape(
-    "M-52 -103L28 -119Q44 -116 44 -98L21 -4Q15 7 -2 6L-48 -9Z",
-    wash(-119, 125, "#fffbed", "#829596", "#c9d6d4", "#fffbee"),
-  );
-  line("M-45 -95L24 -109M-40 -17Q-6 -2 17 -11", shine, 5);
-  shape("M-39 -90L-15 -96L18 -26L-2 -23Z", "#ffffff48", null);
-  oval(24, -96, 6, 6, "#5d675e", ink, 2);
-}
 function cutStage() {
-  const s = runState,
-    cfg = R.cut,
-    w = (540 * s.remainingMeat) / s.initialMeat,
-    left = 346 - w / 2,
-    gap = w / s.targetCuts;
-  let n = 0,
-    sum = 0,
-    combo = 0,
-    last = -1,
-    flights = [],
-    gesture,
-    blade = left + w,
-    direction = -1,
-    hitX;
-  function target(i) {
-    return left + w - gap * (i + 0.5);
-  }
-  function slice(x = blade) {
-    if (n === s.targetCuts || time - last < 0.15) return;
-    last = time;
-    hitX = x;
-    impact(4);
-    const err = Math.abs(x - target(n)),
-      score = err <= cfg.perfect ? 100 : err <= cfg.good ? 70 : 0;
-    sum += score;
-    combo = score ? combo + 1 : 0;
-    if (score) {
-      s.meatSlices++;
-      flights.push({
-        x: target(n),
-        start: time,
-        angle: Math.random() * 0.7 - 0.35,
-      });
-    }
-    burst(x, 354, "#dc6433", 8);
-    s.cutScore = Math.round(sum / ++n);
-    flash(
-      (score === 100 ? "完美" : score ? "良好" : "切歪") +
-        (combo > 1 ? " · 连切 " + combo : ""),
-      450,
-      95,
+  const A = Cinema,
+    n = runState.targetCuts;
+  const width = (665 * runState.remainingMeat) / R.meat,
+    left = 450 - width / 2,
+    step = width / (n + 1);
+  const bones = new Set([Math.floor(n * 0.28), Math.floor(n * 0.74)]);
+  if (n >= 9) bones.add(Math.floor(n * 0.5));
+  let i = 0,
+    press,
+    score = 0,
+    penalty = 0,
+    flight = 0,
+    blade = 0;
+  const pos = (j) => left + step * (j + 1);
+  function cut() {
+    const hard = bones.has(i);
+    score += hard ? 2 : 1;
+    blade = pos(i++);
+    flight = 0.46;
+    press = null;
+    runState.meatSlices = i;
+    runState.cutScore = Math.round(
+      (100 * Math.max(0, score - penalty)) / (n + bones.size),
     );
-    sound("cut", combo);
+    chain.hit();
+    clock.hitstop(0.035);
+    sound(hard ? "crack" : "cut", chain.combo);
+    if (hard) {
+      moments.add("脆骨一刀断");
+      shake = 9;
+      flash("咔嚓！  刀工 ×2");
+    }
   }
-  function move(x, y, id) {
-    if (!gesture || gesture.id !== id || gesture.used) return;
-    const dy = y - gesture.y;
-    if (Math.abs(dy) < 22 || Math.abs(dy) < Math.abs(x - gesture.x)) return;
-    if (
-      Math.max(y, gesture.y) < 246 ||
-      Math.min(y, gesture.y) > 373 ||
-      x < left - 10 ||
-      x > left + w - n * gap + 10
-    )
-      return;
-    gesture.used = true;
-    slice(x);
+  function cancel() {
+    if (press?.bone) {
+      penalty += 0.5;
+      chain.miss();
+      shake = 7;
+      sound("hit");
+      flash("崩刀！按住白节再切");
+      moments.add("脆骨崩刀");
+    }
+    press = null;
   }
   return {
-    down(x, y, id) {
-      gesture = { x, y, id, blade };
+    down(x, y) {
+      if (i === n || press) return;
+      press = {
+        x,
+        y,
+        t: 0,
+        bone:
+          bones.has(i) && Math.abs(x - pos(i)) < 46 && Math.abs(y - 300) < 125,
+      };
     },
-    move,
-    up(x, y, id) {
-      if (gesture?.id !== id) return;
-      move(x, y, id);
-      if (!gesture.used) slice(gesture.blade);
-      gesture = null;
+    move(x, y) {
+      if (!press || press.key) return;
+      const dx = x - press.x,
+        dy = y - press.y,
+        d = Math.hypot(dx, dy);
+      const t = clamp(
+        ((pos(i) - press.x) * dx + (300 - press.y) * dy) / (d * d || 1),
+      );
+      const crossed =
+        Math.abs(press.x + t * dx - pos(i)) < 23 &&
+        Math.abs(press.y + t * dy - 300) < 96;
+      if (bones.has(i)) {
+        if (crossed && !press.bone) {
+          press.bone = true;
+          press.t = 0;
+        }
+        if (
+          press.bone &&
+          (Math.abs(x - pos(i)) > 48 || Math.abs(y - 300) > 130)
+        )
+          cancel();
+        else if (!press.bone) Object.assign(press, { x, y, t: 0 });
+      } else if (crossed && d > 30 && d / Math.max(0.016, press.t) > 180) cut();
     },
-    blur() {
-      gesture = null;
+    up(x, y) {
+      this.move(x, y);
+      cancel();
     },
     space() {
-      slice();
+      if (i === n || press) return;
+      if (bones.has(i)) press = { key: true, bone: true, t: 0 };
+      else cut();
+    },
+    releaseSpace() {
+      if (press?.key) cancel();
+    },
+    blur() {
+      press = null;
     },
     update(dt) {
-      const right = left + w - n * gap;
-      blade += direction * cfg.speed * dt;
-      if (blade >= right || blade <= left) {
-        direction = blade >= right ? -1 : 1;
-        blade = clamp(blade, left, right);
+      flight = Math.max(0, flight - dt);
+      if (press) {
+        press.t += dt;
+        if (press.bone && press.t >= 0.35) cut();
       }
-      if (n === s.targetCuts && time - last > 0.75) enter(3);
+      if (i === n && !flight) enter(3);
     },
     draw() {
-      table();
-      box(24, 142, 640, 320, "#78411e", 37, ink);
-      wood(24, 117, 640, 324, 36);
-      for (let i = 0; i < 52; i++)
-        at(80 + ((i * 97) % 480), 189 + ((i * 61) % 222), i, () =>
-          line("M0 0L62 0", "#71361536", 1),
-        );
-      for (let i = 0; i < 4; i++)
-        at(76 + i * 28, 163 + (i % 2) * 19, i, garlic, 1.14);
-      for (let i = 0; i < 5; i++)
-        at(66 + i * 24, 407, -0.34 + i * 0.09, () => {
-          box(0, 0, 81, 13, wash(0, 13, "#ddee90", "#488137"), 5, ink, 1.6);
-          oval(4, 6, 4, 6, cream);
-        });
-      if (n < s.targetCuts) {
-        shadow(left + (w - n * gap) / 2, 364, (w - n * gap) * 0.6, 35);
-        pork(left, 248, w - n * gap, 118);
-        for (let i = n; i < s.targetCuts; i++)
-          at(target(i), 0, 0, () => {
-            c.setLineDash([9, 7]);
-            if (i === n)
-              line("M0 227V389", "#fff4bc99", 10 + 3 * Math.sin(time * 8));
-            line(
-              "M0 227V389",
-              i === n ? "#ff9100" : "#853e1477",
-              i === n ? 5 : 2,
-            );
-          });
-      }
-      porcelain(774, 323, 105, 100);
-      flights.forEach((f, i) => {
-        const t = clamp((time - f.start) * 1.94);
-        at(
-          mix(f.x, 735 + (i % 3) * 39, t),
-          mix(305, 356 - Math.floor(i / 3) * 23, t) - 146 * Math.sin(t * pi),
-          t * (pi * 2 + f.angle),
-          () => {
-            shadow(0, 24, 34, 18);
-            pork(-22, -46, 44, 92);
-          },
-          1,
-          1 - 0.13 * Math.sin(t * pi),
-        );
-      });
-      const age = time - last,
-        strike = clamp(1 - age / 0.21);
-      at(
-        strike ? hitX : blade,
-        235 +
-          Math.sin(time * 6) * 4 +
-          strike * 136 +
-          strike * Math.sin(age * 173) * 4,
+      c.drawImage(A.board, 0, 0);
+      c.drawImage(A.garlic, 0, 0);
+      A.header(
+        "刀工  /  " + i + "  ·  " + n,
+        i === n
+          ? "切片完成"
+          : bones.has(i)
+            ? "白节  ·  按住 0.35 秒"
+            : "软肉  ·  快划金线",
+      );
+      const start = left + i * step,
+        w = width - i * step;
+      oval(450, 368, width * 0.59, 49, "#0c060478");
+      c.drawImage(
+        A.raw,
+        (256 * i) / (n + 1),
         0,
-        () => {
-          cleaver();
-          if (strike)
-            fade(strike, () =>
-              shape(
-                "M-88 -173Q-112 -51 4 12Q-87 -60 -88 -173Z",
-                "#fffff4",
-                shine,
-              ),
-            );
-        },
+        (256 * w) / width,
+        128,
+        start,
+        209,
+        w,
+        175,
       );
-      label("合格 " + s.meatSlices + " 片", 774, 456);
-      box(115, 497, 670, 59, "#fff3d8ee", 23, ink);
-      label("对准琥珀色虚线点击或按空格，也可沿线竖划", 450, 527, 24);
-      hud(
-        "肉量 " + s.remainingMeat + " 克",
-        "下刀 " + n + " / " + s.targetCuts,
-        "刀工 " + s.cutScore,
+      shape("M" + start + " 216l-14 17v137l14 9Z", "#e7b795", null);
+      for (let j = i; j < n; j++) {
+        const x = pos(j);
+        for (let y = 194; y < 398; y += 16)
+          box(x - 1, y, j === i ? 4 : 2, 9, j === i ? gold : "#fff9");
+        if (bones.has(j)) {
+          oval(
+            x,
+            300,
+            15,
+            23,
+            glow(x - 5, 293, 29, "#fffef2", "#e7d7b7", "#946548"),
+          );
+          line("M" + (x - 6) + " 286l8 13 -5 5 6 11", "#957654", 1);
+        }
+      }
+      if (i < n) {
+        const x = pos(i);
+        shape("M" + (x - 10) + " 175h20l-10 13Z", gold, null);
+        if (press?.bone) {
+          A.ring(x, 300, 34, press.t / 0.35);
+          for (let k = 0; k < press.t * 24; k++)
+            at(x, 300, k * 0.8, () => line("M0 3L5 9L2 19", "#63392c", 1));
+        } else if (bones.has(i)) {
+          const pulse = 24 + 4 * Math.sin(time * 7);
+          oval(x, 300, pulse, pulse * 1.2, null, "#ffbf4788", 2);
+        }
+      }
+      oval(
+        450,
+        507,
+        152,
+        69,
+        wash(438, 138, "#c1d4d3", "#173740", "#081420"),
+        "#aac0ba",
+        3,
       );
+      oval(450, 488, 147, 48, wash(440, 96, "#091a25", "#70949a"));
+      for (let j = 0; j < i; j++) {
+        const p = j === i - 1 ? 1 - flight / 0.46 : 1;
+        A.slice(
+          mix(pos(j), 371 + ((j * 53) % 163), p),
+          mix(300, 477 + (j % 3) * 13, p) - 90 * Math.sin(p * pi),
+          p * pi * 2 + j * 0.47,
+          1.22,
+          0,
+        );
+      }
+      if (flight > 0.31)
+        fade((flight - 0.31) / 0.15, () =>
+          at(blade, 265, 0.12, () =>
+            shape(
+              "M-3 -128L10 -170L3 154L-4 139Z",
+              wash(-128, 290, "#7198b0", "#ffffff", "#bbdaf2"),
+              null,
+            ),
+          ),
+        );
     },
   };
 }
 
 ;
 /* === src/stages/digStage.js === */
-﻿function forest() {
-  box(0, 0, 900, 600, wash(0, 600, "#8bb067", "#e8f1c9", "#97af5a", "#667d41"));
-  for (let layer = 0; layer < 3; layer++)
-    fade(0.16 + layer * 0.16, () => {
-      for (let i = 0; i < 25; i++)
-        at(i * 49 - 110 + layer * 19, 0, 0.16 * Math.sin(i * 4), () => {
-          box(0, 0, 10 + layer * 3, 185 + layer * 45, "#487244");
-          for (let j = 0; j < 3; j++) leaf(5, 106 + j * 47, i + j, 0.65);
-        });
-    });
-  box(0, 119, 900, 240, wash(119, 240, "#edfbd700", "#eef6c8aa", "#aec576"));
-  shape(
-    "M-5 312Q417 180 905 289V610H-5Z",
-    wash(233, 380, "#a8be69", "#a88949", "#637639"),
-    null,
-  );
-  for (const x of [0, 37, 101, 843, 908])
-    at(x, 0, x < 300 ? 0.105 : -0.08, () => {
-      box(
-        -24,
-        -20,
-        48,
-        700,
-        gradient(c.createLinearGradient(-24, 0, 24, 0), [
-          "#345437",
-          "#9bb553",
-          "#487244",
-          "#294730",
-        ]),
-        8,
-        "#28462f",
-      );
-      for (let j = 0; j < 6; j++) {
-        box(-27, 93 + j * 102, 54, 8, "#bccb77", 4, "#40522a");
-        line("M-12 " + (107 + j * 102) + "v76", "#d9ea9855", 4);
-      }
-    });
-  for (const x of [246, 358, 410, 759])
-    at(x, 0, 0.49, () =>
-      box(0, 0, 37 + (x % 84), 660, wash(0, 660, "#fffed98c", "#fffec600")),
-    );
-  for (let i = 0; i < 18; i++)
-    leaf(
-      ((i * 197) % 935) + 25 * Math.sin(time + i),
-      (time * 34 + i * 103) % 660,
-      time * 0.7 + i,
-      0.43,
-    );
-}
-function basket(count) {
-  at(72, 134, 0, () => {
-    shadow(0, 42, 72, 19);
-    oval(0, -27, 55, 23, "#633a20", ink);
-    for (let i = 0; i < Math.min(12, count); i++)
-      at(
-        ((i * 17) % 75) - 37,
-        -10 - i * 0.9,
-        ((i % 5) - 2) * 0.25,
-        () => shoot(),
-        0.46,
-      );
-    shape(
-      "M-54 -24Q0 -2 54 -24L44 41Q0 62 -44 41Z",
-      wash(-20, 71, "#ffce72", "#a86432"),
-    );
-    for (let i = -4; i <= 4; i++)
-      line("M" + i * 11 + " -13l" + -i * 2 + " 56", "#734221", 3);
-    for (let i = 0; i < 7; i++)
-      at(0, i * 9, 0, () =>
-        line("M-45 -15Q0 3 45 -15", i % 2 ? "#7d4728" : "#ffd085", 3),
-      );
-    line("M-53 -23Q0 1 53 -23", "#efae51", 7);
-  }, 0.88);
-}
-function tension(t, cfg) {
-  const angle = (v) => pi * (0.18 + 0.64 * (1 - v));
-  function arc(a, b, color, width) {
-    const p = new Path2D();
-    p.arc(0, -27, 84, angle(b), angle(a));
-    paint(p, null, color, width);
-  }
-  arc(0, 1, ink, 19);
-  arc(0, cfg.low, "#eba83d", 13);
-  arc(cfg.low, cfg.high, "#76ee69", 13);
-  arc(cfg.high, 1, "#ef4429", 13);
-  const a = angle(clamp(t));
-  oval(Math.cos(a) * 84, Math.sin(a) * 84 - 27, 10, 10, cream, ink);
-}
 function digStage() {
-  const cfg = R.dig,
-    s = runState,
-    flights = [];
-  let held,
-    start,
-    id,
-    penalty = 0,
-    landed = 0;
-  function spawn(i, delay) {
-    const p = Math.random(),
-      kind = p < cfg.goldChance ? "gold" : p < 0.36 ? "rock" : "shoot";
-    const rise = time + delay + 0.4;
-    return {
-      x: 236 + (i % 3) * 218,
-      y: 238 + Math.floor(i / 3) * 148,
-      kind,
-      rise,
-      until: rise + (kind === "gold" ? 1.65 : 1.9 + Math.random() * 2),
-    };
+  const A = Cinema,
+    holes = Array.from({ length: 9 }, (_, i) => ({
+      x: 211 + (i % 3) * 239,
+      y: 237 + Math.floor(i / 3) * 143,
+      ready: (i % 2) * 0.65,
+    }));
+  let pull,
+    fly,
+    mouse,
+    quality = 0;
+  const tier = () => (pull.t >= 1.35 ? 4 : pull.t >= 0.68 ? 2 : 1);
+  function bud(x, y, s) {
+    at(
+      x,
+      y,
+      0,
+      () => {
+        shape(
+          "M-28 0Q-33 -41 12 -89Q9 -62 24 -37Q34 -16 28 0Z",
+          gradient(c.createLinearGradient(-28, 0, 28, 0), [
+            "#532c13",
+            "#d39334",
+            "#ffe597",
+            "#86561c",
+          ]),
+          null,
+        );
+        for (let k = 0; k < 3; k++)
+          at(
+            0,
+            -k * 18,
+            0,
+            () =>
+              shape(
+                "M-27 0Q-16 -7 22 -31Q20 -8 0 0Z",
+                wash(-26, 29, "#54451c", "#db973c", "#74411a"),
+                null,
+              ),
+            1 - k * 0.18,
+          );
+        line("M-9 -66L15 -93L10 -65", "#9eaa4f", 4);
+      },
+      s,
+    );
   }
-  const cells = Array.from({ length: 9 }, (_, i) => spawn(i, i * 0.19));
-  function remove(o) {
-    o.until = time;
-    o.rise = Infinity;
-  }
-  function left() {
-    return cfg.duration - time - penalty;
+  function finish(bite) {
+    const { hole } = pull,
+      n = tier();
+    hole.ready = time + 1.85;
+    if (bite) {
+      mouse = { ...hole, t: time };
+      chain.miss();
+      shake = 12;
+      sound("hit");
+      moments.add("贪心被鼠咬");
+      flash("嗷呜！这一口归我了");
+    } else {
+      fly = { ...hole, t: time, n };
+      sound("dig", chain.hit());
+      quality += n * (n === 4 ? 100 : n === 2 ? 85 : 62);
+      runState.bambooCount += n;
+      runState.bambooQuality = quality / runState.bambooCount;
+      flash("啵！  +" + n + " 份", hole.x, hole.y - 94);
+      if (n === 4) moments.add("野生极品雪花");
+    }
+    pull = null;
   }
   return {
-    update(dt) {
-      if (left() <= 0) {
-        enter(4);
-        return;
-      }
-      cells.forEach((o, i) => {
-        if (o.until <= time && o !== held)
-          cells[i] = spawn(i, 0.35 + Math.random());
-        if (
-          (o === held || (time >= o.rise - 0.4 && time < o.rise)) &&
-          Math.random() < dt * 23
-        )
-          burst(o.x, o.y, "dirt", 1);
-      });
-      if (held)
-        modulate(
-          74 + clamp(time - start) * 104,
-          0.16 + 0.05 * Math.sin(time * 54),
-        );
-      for (const f of flights)
-        if (!f.finished && time - f.start >= 0.63) {
-          f.finished = true;
-          if (f.ok) landed += f.num;
-        }
-    },
-    down(x, y, pointer) {
-      if (held) return;
-      const o = cells.find(
-        (o) => Math.abs(x - o.x) < 104 && Math.abs(y - o.y + 32) < 75,
+    down(x, y) {
+      if (pull) return;
+      const hole = holes.find(
+        (h) => time >= h.ready && Math.hypot(x - h.x, y - h.y + 25) < 67,
       );
-      if (!o || time < o.rise) return;
-      if (o.kind === "rock") {
-        penalty += cfg.penalty;
-        impact();
-        sound("hit");
-        remove(o);
-        flash("石块 −" + cfg.penalty + " 秒", 450, 102);
-        return;
-      }
-      held = o;
-      start = time;
-      id = pointer;
-      loopSound("root");
+      if (hole) pull = { hole, t: 0, limit: 0.99 + Math.random() * 1.07 };
+    },
+    up() {
+      if (pull) finish(false);
     },
     blur() {
-      held = null;
-      stopLoops();
+      pull = null;
     },
-    up(x, y, pointer) {
-      if (!held || pointer !== id) return;
-      const o = held,
-        t = time - start;
-      held = null;
-      stopLoops();
-      if (t < cfg.low) {
-        flash("再使点劲", 450, 102);
-        return;
-      }
-      const num = o.kind === "gold" ? 2 : 1,
-        ok = t <= cfg.high;
-      s.bambooQuality =
-        (s.bambooQuality * s.bambooCount + (ok ? 100 : 35) * num) /
-        (s.bambooCount + num);
-      s.bambooCount += num;
-      flights.push({ ...o, start: time, ok, num });
-      remove(o);
-      impact(4);
-      burst(o.x, o.y, "dirt", 22);
-      sound(ok ? "dig" : "hit");
-      flash((ok ? "完整拔出" : "拔断了") + " · " + num + " 份", 450, 102);
+    update(dt) {
+      if (pull && (pull.t += dt) >= pull.limit) finish(true);
+      if (time >= R.dig.duration) enter(4);
     },
     draw() {
-      forest();
-      basket(landed);
-      for (const o of cells) {
-        const age = time - o.rise,
-          charging = o === held,
-          t = charging ? time - start : 0;
-        const jitter = charging
-          ? t > cfg.high
-            ? 8
-            : 4
-          : age < 0 && age >= -0.4
-            ? 3
-            : 0;
-        at(o.x + jitter * Math.sin(time * 65), o.y, 0, () => {
-          shadow(0, 17, 117, 34);
-          shape(
-            "M-94 12Q-73 -40 -23 -34Q55 -48 94 10Q75 37 8 35Q-74 39 -94 12Z",
-            wash(-34, 70, "#e4b268", "#946039", "#704228"),
+      c.drawImage(A.grove, 0, 0);
+      box(0, 158, 900, 442, wash(158, 442, "#091d1900", "#14211a", "#090e0c"));
+      at(450, 105, 0, () => {
+        shape(
+          "M-75 -21L-57 39H57L75 -21Z",
+          wash(-23, 64, "#dbb066", "#6a3818"),
+          null,
+        );
+        for (let j = 0; j < 8; j++)
+          line(
+            "M" + (-72 + j * 2) + " " + (-14 + j * 7) + "h" + (144 - j * 4),
+            "#342110",
+            2,
           );
-          oval(0, -7, 51, 17, "#523122");
-          for (const side of [-1, 1])
-            at(0, 0, 0, () => {
-              line("M16 5L36 14L32 20L62 26", ink, 1.5 + clamp(t) * 5);
-              for (let i = 0; i < 5; i++)
-                oval(
-                  52 + i * 6,
-                  12 * Math.cos(i * 6.9),
-                  5,
-                  3,
-                  i % 2 ? "#76843e" : "#caa274",
-                  ink,
-                  1,
-                );
-            });
-          leaf(-91, 21, -0.31, 0.44);
-          if (age < 0) return;
-          if (o.kind === "rock")
-            at(0, -24, 0, () => {
-              rock();
-              line(
-                "M-47 18Q-15 17 -9 -17T29 -24M-12 -10L9 3L21 24",
-                "#694326",
-                5,
-              );
-            });
-          else
-            at(
-              0,
-              -8 - 13 * clamp(t),
-              charging ? 0.14 * Math.sin(time * 46) : 0,
-              () => shoot(o.kind === "gold"),
-              0.89,
-              0.87 * easeOutBack(clamp(age * 5)) + 0.14 * clamp(t),
-            );
-          if (charging) tension(t, cfg);
-        });
-      }
-      for (const f of flights)
-        if (!f.finished) {
-          const t = clamp((time - f.start) / 0.63);
-          at(
-            mix(f.x, f.ok ? 72 : 1020, t),
-            mix(f.y, f.ok ? 128 : 650, t) - 140 * Math.sin(t * pi),
-            t * pi * 2,
-            () => shoot(f.kind === "gold"),
-            0.87 - 0.47 * t,
-            1.3 - 0.9 * t,
+        for (let j = -6; j <= 6; j++)
+          line("M" + j * 11 + " -20L" + j * 9 + " 37", "#e4b05d", 2);
+        oval(0, -19, 74, 15, "#302113", "#dfb263", 3);
+        for (let j = 0; j < Math.min(runState.bambooCount, 6); j++)
+          A.shoot(j * 18 - 44, -20, j * 0.6, 0.5);
+      });
+      for (const h of holes) {
+        const active = pull?.hole === h,
+          t = active ? pull.t : 0;
+        const x = h.x + Math.sin(time * 75) * t * t * 2,
+          y = h.y;
+        c.drawImage(A.soil, x - 100, y - 41);
+        oval(x, y, 45, 14, "#100c09");
+        if (time >= h.ready) bud(x, y, 0.59 + 0.63 * t);
+        if (
+          mouse &&
+          mouse.x === h.x &&
+          mouse.y === h.y &&
+          time - mouse.t < 0.85
+        ) {
+          for (const d of [-1, 1]) oval(x + d * 25, y - 50, 11, 12, "#af8273");
+          oval(
+            x,
+            y - 29,
+            37,
+            33,
+            glow(x - 8, y - 35, 39, "#ae8661", "#352520"),
           );
+          for (const d of [-1, 1]) {
+            oval(x + d * 14, y - 36, 6, 7, "#080605");
+            oval(x + d * 14 - 1, y - 39, 2, 2, cream);
+            box(x + d * 5 - 4, y - 16, 8, 13, cream, 2);
+          }
+          oval(x, y - 21, 9, 6, "#251214");
         }
-      hud(
-        "剩余 " + Math.ceil(left()) + " 秒",
-        "鲜笋 " + s.bambooCount + " 份",
-        "品质 " + Math.round(s.bambooQuality),
+        if (active) {
+          A.ring(x, y, 46, t / 2.06, t > 0.95 ? "#ff5138" : gold);
+          label(tier() + " 倍", x, y + 25, 20, cream);
+        }
+      }
+      if (fly && time - fly.t < 0.45) {
+        const p = (time - fly.t) / 0.45;
+        bud(
+          mix(fly.x, 450, p),
+          mix(fly.y, 90, p) - 80 * Math.sin(pi * p),
+          (0.6 + fly.n * 0.22) * (1 - p * 0.65),
+        );
+      }
+      A.header(
+        "拔笋  /  " + Math.ceil(R.dig.duration - time) + " 秒",
+        "已收 " + runState.bambooCount + " 份   ·   目标 " + R.dig.goal + " 份",
+      );
+      label(
+        pull
+          ? "警觉度  " +
+              Math.min(99, Math.round((pull.t / 2.06) * 100)) +
+              "%   ·   松手收笋"
+          : "按住笋芽   1 → 2 → 4 份",
+        450,
+        576,
+        19,
+        pull?.t > 0.95 ? "#ff805e" : cream,
       );
     },
   };
@@ -1536,236 +1995,136 @@ function digStage() {
 
 ;
 /* === src/stages/cookStage.js === */
-﻿function stove(heat) {
-  box(-3, 303, 906, 310, wash(303, 280, "#ce8250", "#5b3727"), 0, ink);
-  for (let j = 0; j < 3; j++)
-    for (let i = 0; i < 8; i++)
-      box(
-        i * 143 - (j % 2) * 73,
-        337 + j * 76,
-        141,
-        74,
-        wash(337 + j * 76, 76, "#b66a43", "#83412b"),
-        9,
-        "#56362a",
-      );
-  oval(453, 388, 206, 100, "#582e21", ink);
-  oval(453, 391, 181, 82, glow(453, 424, 180, "#ed4920", "#321c18"), ink);
-  fade(0.32 + 0.68 * clamp(heat / 100), () => {
-    for (let i = 0; i < 11; i++) {
-      const height =
-        (14 + heat * 1.45) *
-        (1 + 0.17 * Math.sin(time * 17 + i * 5)) *
-        (1 - Math.abs(i - 5) * 0.055);
-      at(
-        309 + i * 29,
-        451 - Math.abs(i - 5) * 5,
-        0.13 * Math.sin(time * 14 + i),
-        () => {
-          for (const [size, color] of [
-            [1, "#f54b16"],
-            [0.7, "#ffb520"],
-            [0.34, "#cbfaff"],
-          ]) {
-            at(
-              0,
-              0,
-              0,
-              () =>
-                shape(
-                  "M0 0C-55 -9 -12 -54 -22 -69Q-5 -61 -6 -45C12 -63 -7 -77 13 -109C9 -71 52 -13 0 0Z",
-                  wash(-106, 109, cream, color, color),
-                  null,
-                ),
-              size,
-              (size * height) / 110,
-            );
-          }
-        },
-      );
-    }
-  });
-}
-function wok(s, done, jump, turn) {
-  at(455, 235 - 34 * jump, -0.035 - 0.19 * jump, () => {
-    at(246, -13, -0.44, () => {
-      box(-33, -17, 118, 34, "#576062", 8, ink);
-      wood(54, -23, 158, 46, 17);
-      for (const x of [74, 186]) oval(x, 0, 6, 6, gold, ink);
-    });
-    shape(
-      "M-287 0C-254 228 248 223 287 0Z",
-      wash(0, 169, "#727671", "#292a30", "#211d20", "#a44b2c"),
-    );
-    oval(
-      0,
-      0,
-      290,
-      133,
-      wash(-133, 266, "#ccd1c3", "#454c51", "#aaa48e"),
-      ink,
-      4,
-    );
-    oval(
-      0,
-      0,
-      278,
-      123,
-      glow(40, 58, 274, "#765032", "#27252a", "#505459", "#26272a"),
-      ink,
-    );
-    for (let i = 0; i < 15; i++)
-      oval(0, 5, 269 - i * 4, 116 - i * 3, null, "#ecf7ff13", 1);
-    for (const y of [-39, 4]) oval(246, y, 7, 7, "#9fa295", ink, 2);
-    if (s.seasoned) {
-      oval(0, 17, 212, 89, glow(0, 20, 201, "#7a2914", "#bc5618", "#ffa736"));
-      line("M-194 38Q-172 78 -94 85M112 -50L151 -40", shine, 5);
-    }
-    if (done)
-      meal(
-        s.meatSlices,
-        done >= 2 ? s.bambooCount : 0,
-        s.doneness,
-        s.seasoned,
-        jump,
-        turn,
-      );
-    at(-198 + 119 * jump, 9 - 19 * jump, -0.88 + jump * 0.52, () => {
-      box(-9, -252, 18, 251, "#9baba6", 6, ink);
-      wood(-16, -275, 32, 125, 10);
-      shape(
-        "M-18 -33Q0 -45 20 -33L45 30Q0 47 -44 30Z",
-        wash(-34, 73, "#778380", "#e0e4d6", "#9faeab"),
-      );
-      line("M-32 24Q0 34 32 24", shine, 4);
-    });
-    steam(0, -47, 155, done ? 0.85 : 0.32);
-  });
-}
 function cookStage() {
-  const cfg = R.cook,
-    s = runState;
-  let heat = 40,
-    hot = 0,
-    done = 0,
-    fire = null,
-    toss = -2,
-    accuracy = 0;
-  s.doneness = 0;
-  s.seasoned = false;
-  const heating = () =>
-    fire !== null || ["Space", "KeyW", "ArrowUp"].some((k) => keys.has(k));
-  const ready = () => done < 4 && time - toss >= 0.68;
-  function step(index) {
-    if (!ready() || index !== done + 1) return;
-    accuracy += clamp(1 - Math.max(cfg.low - heat, heat - cfg.high, 0) / 35);
-    done++;
-    toss = time;
-    s.seasoned = done >= 3;
-    burst(450, 264, "oil");
-    sound("cook");
+  const A = Cinema,
+    steps = R.cook.steps;
+  let round = 0,
+    t = 0,
+    verdict = "",
+    points = 0,
+    perfect = 0;
+  const duration = () => [2, 1.8, 1.65, 1.9, 1.55, 1.4][round];
+  function tap() {
+    if (verdict) return;
+    const error = Math.abs(t - duration() / 2);
+    if (error <= 0.075) {
+      verdict = "完美顶点";
+      clock.slowMo(0.25);
+      points += 100;
+      perfect++;
+      chain.hit();
+      if (perfect >= 3) moments.add("慢镜锅气宗师");
+      burst(450, 206, "oil", 15);
+      sound("cook");
+    } else if (error <= 0.21) {
+      verdict = "良好";
+      points += 70;
+      chain.hit();
+      sound("cut");
+    } else {
+      verdict = t < duration() / 2 ? "太早了" : "漏拍";
+      chain.miss();
+      sound("hit");
+      shake = 5;
+    }
+    runState.cookScore = Math.round(points / steps.length);
   }
   return {
-    step,
-    down(x, y, id) {
-      if (Math.hypot(x - 113, y - 406) < 79) {
-        fire = id;
-        return;
-      }
-      if (((x - 455) / 298) ** 2 + ((y - 251) / 168) ** 2 <= 1) step(done + 1);
-      else if (y >= 498 && y <= 578) step(1 + Math.floor((x - 18) / 216));
-    },
-    up(x, y, id) {
-      if (id === fire) fire = null;
-    },
-    blur() {
-      fire = null;
-    },
+    down: tap,
+    space: tap,
     update(dt) {
-      const age = time - toss;
-      if (done < 4) {
-        heat = clamp(heat + dt * (heating() ? 24 : -10), 0, 100);
-        if (heat >= cfg.low && heat <= cfg.high) hot += dt;
+      t += dt;
+      if (!verdict && t > duration() / 2 + 0.21) tap();
+      if (t >= duration()) {
+        t = 0;
+        verdict = "";
+        if (++round === steps.length) enter(5);
       }
-      if (done)
-        s.doneness = clamp(s.doneness + dt * (heat / 590 + 0.04), 0, 1.32);
-      modulate(
-        850 + heat * 41 + Math.random() * 330,
-        (done ? 0.12 : 0.045) + heat * 0.0016 + Math.random() * 0.06,
-      );
-      if (Math.random() < dt * heat * 0.24)
-        burst(300 + Math.random() * 300, 267, "oil", 1);
-      s.cookScore = Math.round(
-        10 * done +
-          7 * accuracy +
-          (32 * hot) / Math.max(0.01, done === 4 ? toss : time),
-      );
-      if (done === 4 ? age >= 0.9 : time >= cfg.duration) enter(5);
     },
     draw() {
-      box(0, 0, 900, 600, wash(0, 600, "#bc8154", "#f8dca6", "#91522d"));
-      for (let i = 0; i < 10; i++) box(i * 104, 0, 9, 315, "#73341c29");
-      stove(heat);
-      const phase = clamp((time - toss) / (done === 4 ? 0.9 : 0.67));
-      const jump =
-        done === 4
-          ? Math.sin(phase * pi) * 1.26
-          : phase < 0.8
-            ? Math.sin((phase * pi) / 0.8)
-            : -0.09 * Math.sin((phase - 0.8) * 5 * pi);
-      wok(s, done, jump, done - 1 + phase);
-      if (done === 4 && phase > 0.66)
-        fade((phase - 0.66) / 0.34, () => plate(452, 250, 0.81, s, "A"));
-      const active = heating();
+      const p = t / duration(),
+        h = 4 * p * (1 - p),
+        z = clock.slow / 0.35;
+      const miss = ["太早了", "漏拍"].includes(verdict);
+      box(
+        0,
+        0,
+        900,
+        600,
+        glow(450, 525, 570, "#ff9427", "#65260d", "#190f0b", "#060909"),
+      );
       at(
-        113,
-        406,
+        450,
+        300,
         0,
         () => {
-          shadow(0, 26, 86, 58);
-          oval(0, 0, 68, 68, wash(-68, 136, "#f4cd77", "#65341f"), ink);
-          oval(
-            0,
-            0,
-            56,
-            56,
-            wash(-56, 112, active ? "#fa842f" : "#cd8148", "#803519"),
-            ink,
+          c.translate(-450, -300);
+          for (let i = 0; i < 54; i++) {
+            const v = (time * 207 + i * 91) % 350;
+            oval(450 + Math.sin(i * 62) * 321, 608 - v, 1, 3, "#ffac52ab");
+          }
+          shape(
+            "M107 422Q450 781 793 422Z",
+            wash(419, 185, "#72645a", "#100f0f", "#241410", "#ffa343"),
+            null,
           );
-          at(0, 0, (heat - 50) * 0.036, () => box(-4, -54, 8, 19, cream, 3));
-          label("按住", 0, -7, 20, cream);
-          label("升温", 0, 17, 21, cream);
+          oval(
+            450,
+            416,
+            343,
+            94,
+            wash(
+              320,
+              189,
+              "#191617",
+              "#47403a",
+              "#171516",
+              "#080807",
+              "#51453b",
+            ),
+            "#978e80",
+            3,
+          );
+          for (let i = 0; i < 9; i++)
+            oval(450, 432, 242 + i * 9, 45 + i * 4, null, "#cda78219", 1);
+          A.steam(450, 422);
+          if (miss) A.steam(708, 403);
+          line("M140 177H760", "#ffcd6999", 1);
+          label("顶点", 790, 177, 17, gold);
+          for (let i = 0; i < 20; i++) {
+            const a = i * 2.4,
+              u =
+                450 +
+                Math.sin(a) * (127 + 65 * h) +
+                (miss ? Math.sign(Math.sin(a)) * 105 * p : 0);
+            const v = 429 - 252 * h + Math.cos(a * 4) * (20 + 23 * h);
+            if (z && i % 4 === 0)
+              line("M" + u + " " + v + "q-4 40 24 99", "#ffc76eab", 1.2);
+            if (i % 2) A.slice(u, v, a + p * 4, 0.94, (round + p) / 6);
+            else if (round) A.shoot(u, v, a - p * 5, 0.91);
+            if (round === 2 && verdict && !miss && i < 4)
+              line(
+                "M" + (410 + i * 19) + " 108Q423 142 " + u + " " + v,
+                "#7a340ce0",
+                2,
+              );
+            if (round >= 3)
+              oval(u + 17, v - 13, 5, 3, i % 3 ? "#b73413" : "#f5d7a2");
+          }
+          A.ring(450, 429 - 252 * h, 14, 1, "#fff6c4");
         },
-        active ? 0.94 : 1,
+        1 + 0.075 * z,
       );
-      box(698, 363, 184, 100, "#fff2d1", 16, ink);
-      label("锅温 " + Math.round(heat) + "%", 790, 391, 21);
-      box(714, 419, 152, 17, "#ce6441", 8);
-      box(
-        714 + 1.52 * cfg.low,
-        419,
-        1.52 * (cfg.high - cfg.low),
-        17,
-        "#74aa45",
+      A.header("颠锅  /  " + (round + 1) + " · 6", steps[round]);
+      label(
+        verdict || "白圈到达金线时点击",
+        450,
+        99,
+        26,
+        miss ? "#ff8968" : cream,
       );
-      oval(714 + heat * 1.52, 427, 8, 13, cream, ink);
-      cfg.steps.forEach((str, i) =>
-        button(
-          25 + 216 * i,
-          502,
-          202,
-          68,
-          i + 1 + " " + str,
-          i < done ? "#50765a" : i === done && ready() ? red : "#8c7764",
-        ),
-      );
-      hud(
-        done === 4
-          ? "出锅装盘"
-          : "剩余 " + Math.ceil(cfg.duration - time) + " 秒",
-        "适宜锅温 55%–78%",
-        "翻炒 " + s.cookScore + " 分",
-      );
+      for (let i = 0; i < 6; i++)
+        box(238 + i * 72, 557, 61, 4, i <= round ? gold : "#fffa");
     },
   };
 }
@@ -1773,66 +2132,95 @@ function cookStage() {
 ;
 /* === src/stages/resultStage.js === */
 ﻿function resultStage() {
-  const { values, total, rank } = State.rate(runState, R);
-  if (typeof saveRecord === "function") saveRecord("pork-bamboo", total, rank);
-  let stamped = false;
-  const comments = {
-    S: "这锅气，隔壁都端碗来了！",
-    A: "笋鲜肉香，再添一碗饭！",
-    B: "有家的味道，再练练火候！",
-    C: "下回我来帮你看锅吧！",
-  };
+  const A = Cinema,
+    res = State.rate(runState, R);
+  const count = moments.save(res.rank, res.total);
+  saveRecord(currentDish.id, res.total, res.rank);
+  sound("end");
   return {
     space() {
       enter(1);
     },
     down(x, y) {
-      if (x >= 452 && x <= 646 && y >= 474 && y <= 545) enter(1);
-      else if (x >= 664 && x <= 846 && y >= 474 && y <= 545) enter(0);
-    },
-    update() {
-      if (!stamped && time >= 0.38) {
-        stamped = true;
-        impact(5);
-        sound("end");
-        burst(531, 126, red, 10);
-      }
+      if (y < 496 || y > 560) return;
+      if (x >= 467 && x <= 648) enter(1);
+      else if (x >= 668 && x <= 853) enter(0);
     },
     draw() {
-      table();
-      box(422, 27, 449, 542, "#fff6dd", 14, ink);
-      box(431, 36, 431, 524, null, 10, "#b0844c", 1.5);
-      box(25, 46, 371, 80, "#fff3d8", 12, ink);
-      label(R.name, 210, 88, 49);
-      plate(213, 314, 0.77, runState, rank);
-      box(21, 500, 383, 59, "#fff3d8", 12, ink);
-      label(comments[rank], 212, 530, 23);
-      const reveal = 1 - (1 - clamp(time / 0.6)) ** 3;
-      label(Math.round(total * reveal) + " 分", 707, 110, 54);
-      const names = ["肉量留存", "洗净度", "刀工", "鲜笋采摘", "火候翻炒"];
-      names.forEach((name, i) => {
-        const y = 201 + i * 55;
-        label(name + " " + R.weights[i] + "%", 454, y, 18, ink, "left");
-        bar(596, y - 7, 188, (values[i] * reveal) / 100, "#669450");
-        label(Math.round(values[i] * reveal), 825, y, 20);
-      });
-      button(452, 474, 194, 70, "再做一盘");
-      button(664, 474, 182, 70, "回十菜大厅", "#50765a");
-      fade(time * 5, () =>
-        at(
-          528,
-          107,
-          -0.16,
-          () => {
-            box(-48, -48, 96, 96, red, 9);
-            box(-42, -42, 84, 84, null, 6, cream, 3);
-            label(rank, 0, 4, 80, cream);
-          },
-          time < 0.38
-            ? 1 + 2 * (1 - time / 0.38) ** 2
-            : 0.8 + 0.2 * easeOutBack(clamp((time - 0.38) * 5)),
-        ),
+      c.drawImage(A.board, 0, 0);
+      box(
+        406,
+        0,
+        494,
+        600,
+        gradient(c.createLinearGradient(406, 0, 900, 0), [
+          "#04101400",
+          "#061519ed",
+          "#061519",
+        ]),
       );
+      label("山 野 小 灶    /    01", 51, 66, 17, "#d7ae74", "left");
+      label("五花肉炒笋", 48, 124, 44, cream, "left");
+      oval(222, 357, 212, 151, "#060607cf");
+      oval(
+        222,
+        337,
+        210,
+        150,
+        wash(187, 300, "#9aada0", "#193237", "#0b1619", "#496263"),
+        "#c2ab82",
+        2,
+      );
+      oval(
+        222,
+        333,
+        187,
+        129,
+        glow(220, 304, 184, "#54200e", "#231813", "#123034", "#466767"),
+        "#687869",
+        2,
+      );
+      for (let i = 0; i < 55; i++) {
+        const a = i * 2.4,
+          r = 155 * Math.sqrt(1 - i / 55),
+          x = 222 + Math.sin(a) * r,
+          y = 323 + Math.cos(a) * r * 0.64;
+        if (i % 2) A.slice(x, y, Math.sin(a * 3) * 0.92, 1.13);
+        else A.shoot(x, y, a, 0.99);
+        if (i % 3 === 0)
+          at(x + 17, y - 14, a, () =>
+            oval(0, 0, 13, 3, "#87a541", "#304013", 1),
+          );
+        if (i % 4 === 0) oval(x - 13, y + 3, 6, 4, "#c03912");
+      }
+      A.steam(220, 290);
+      at(377, 140, -0.18, () => {
+        box(-39, -39, 78, 78, "#9f301b", 6, "#f6d598", 2);
+        label(res.rank, 0, 1, 54, cream);
+      });
+      label("本局评分", 470, 65, 26, cream, "left");
+      label(res.total + " / 100", 849, 65, 27, gold, "right");
+      ["留肉", "洁净", "刀工", "春笋", "火候"].forEach((name, i) => {
+        const y = 119 + i * 39,
+          v = res.values[i];
+        label(name, 495, y, 18, cream);
+        box(542, y - 3, 250, 6, "#304244");
+        if (v > 0) box(542, y - 3, 2.5 * v, 6, "#dcb372");
+        label(Math.round(v), 848, y, 17, cream, "right");
+      });
+      line("M471 307H850", "#c8ac7355", 1);
+      label("本局解锁名场面", 470, 339, 21, cream, "left");
+      label("图鉴 " + count + " / 8", 848, 339, 19, gold, "right");
+      runState.moment.forEach((name, i) => {
+        const x = 474 + (i % 2) * 191,
+          y = 378 + Math.floor(i / 2) * 28;
+        label("◆  " + name, x, y, 16, "#f6c984", "left");
+      });
+      if (!runState.moment.length) label("本局尚未解锁", 570, 400, 18, cream);
+      box(467, 496, 181, 64, "#e8bc78", 5);
+      label("再做一盘", 558, 528, 22, "#27190d");
+      box(668, 496, 185, 64, "#142a2e", 5, "#cbb78e", 1);
+      label("回十菜大厅", 760, 528, 21, cream);
     },
   };
 }
@@ -4168,15 +4556,15 @@ const DISH_PORK_BAMBOO = {
   index: 1,
   name: RECIPE_PORK_BAMBOO.name,
   cuisine: "山野家常",
-  tagline: "开船洗肉 · 快刀切肉 · 竹林挖笋 · 猛火翻炒",
-  stageNames: ["洗肉", "切肉", "挖笋", "翻炒", "评分"],
+  tagline: "跃礁洄游 · 微距切肉 · 贪心拔笋 · 顶点颠锅",
+  stageNames: ["洄游", "切肉", "拔笋", "颠锅", "评分"],
   tips: [
-    "点击任意已解锁名菜开灶 · 按空格直接开做《五花肉炒笋》",
-    "左右拖动或按 A / D、← / → 移动，收集蓝色气泡，避开石块、紫泡和旋涡",
-    "刀尖对准琥珀色虚线时，点击或按空格下刀，也可直接竖划肉条",
-    "按住笋，蓄力到绿色区域松开。金笋算双份，碰石块扣 1.5 秒",
-    "按住左侧旋钮、空格、W 或 ↑ 升温 · 点锅、点工序牌或按 1–4 翻炒",
-    "点击再做一盘或返回菜谱挑战其他名菜",
+    "空格开灶",
+    "向下拖动瞄准，松手跃礁 · 落在金环中心压水花 · ← → 转向，空格蓄力",
+    "从左向右依次切 · 快划金线，按住白色脆骨 0.35 秒 · 空格短按或长按",
+    "按住笋芽长大，松手收进背篓 · 红圈越满越容易被咬",
+    "食材到达金线时点击或按空格 · 每轮只有一次机会",
+    "空格再做一盘",
   ],
   unlocked: true,
   init: () => State.init(RECIPE_PORK_BAMBOO),
@@ -4245,6 +4633,9 @@ const DISH_REGISTRY = [
     drawIcon: drawComingSoonIcon("sweetpotato"),
   },
 ];
+
+const galleryStyles = ["电影写实","写意水墨","16-bit像素","2D赛璐璐","胶片港风","宫廷工笔","粗犷版画","霓虹漫画","黏土定格","琥珀折纸"];
+DISH_REGISTRY.forEach((d,i)=>d.style=galleryStyles[i]);
 
 // Shared result stage for Dish #2 ~ #10
 function dishResultStage(dish) {
@@ -4385,9 +4776,13 @@ function hallStage() {
           1.2,
         );
         // Dish number + cuisine pill
-        label("第" + d.index + "道 · " + d.cuisine, r.x + r.w / 2, r.y + 24, 13, d.unlocked ? "#914325" : "#786a5a");
+        label("第" + d.index + "道 · " + d.style, r.x + r.w / 2, r.y + 24, 13, d.unlocked ? "#914325" : "#786a5a");
         // Mini hand-drawn dish icon
         d.drawIcon(r.x + r.w / 2, r.y + 78, 1.05);
+        if(!i){
+          box(r.x+22,r.y+36,r.w-44,21,"#613411",4,gold,1);
+          label("V3 写实标杆",r.x+r.w/2,r.y+47,14,gold);
+        }
         // Dish title
         label(d.name, r.x + r.w / 2, r.y + 132, 21, d.unlocked ? ink : "#6e6154");
         // Action / status pill
@@ -4395,7 +4790,7 @@ function hallStage() {
           box(r.x + 22, r.y + 158, r.w - 44, 34, wash(r.y + 158, 34, red, "#7d2715"), 17, ink, 2);
           label(rec ? "最高 " + rec.total + "分" : "开灶做菜", r.x + r.w / 2, r.y + 176, 15, cream);
           if (rec) {
-            at(r.x + r.w - 24, r.y + 30, -0.15, () => {
+            at(r.x + r.w - 24, r.y + 95, -0.15, () => {
               box(-15, -15, 30, 30, red, 5, cream, 1.8);
               label(rec.rank, 0, 1, 21, cream);
             });
@@ -4411,7 +4806,7 @@ function hallStage() {
 
 ;
 /* === src/main.js === */
-﻿const R = RECIPE_PORK_BAMBOO,
+const R = RECIPE_PORK_BAMBOO,
   nav = document.querySelector("nav"),
   footer = document.querySelector("footer"),
   homeBtn = document.querySelector("#home");
@@ -4434,7 +4829,13 @@ function selectDish(dishId, startNow = false) {
 }
 if (homeBtn) homeBtn.onclick = () => enter(0);
 function enter(n) {
-  if (n <= 1) runState = currentDish.init();
+  clock.reset();
+  if (n <= 1) {
+    chain.reset();
+    moments.reset();
+    runState = currentDish.init();
+    if (currentDish.id === "pork-bamboo") runState.moment = moments.cards;
+  }
   stopLoops();
   freeze = 0;
   level = n;
@@ -4542,28 +4943,33 @@ function effects(dt) {
 }
 let last = performance.now();
 function frame(now) {
-  const elapsed = Math.min(0.08, (now - last) / 1000);
+  const real = Math.max(0, (now - last) / 1000);
+  const elapsed = Math.min(0.08, real);
   last = now;
-  const dt = Math.max(0, elapsed - freeze);
+  const dt = Math.max(0, Math.min(elapsed, clock.tick(real)) - freeze);
   freeze = Math.max(0, freeze - elapsed);
   time += dt;
   shake *= Math.exp(-13 * dt);
   stage.update?.(dt);
   c.setTransform(dpi, 0, 0, dpi, 0, 0);
   c.lineJoin = c.lineCap = "round";
-  box(0, 0, 900, 600, wash(0, 600, "#f8eed6", "#efe0bc"));
+  const cinematic = level && currentDish.id === "pork-bamboo";
+  if (!cinematic) box(0, 0, 900, 600, wash(0, 600, "#f8eed6", "#efe0bc"));
+  else if (shake > 0.01) box(0, 0, 900, 600, "#091417");
   at(shake * Math.cos(time * 155), shake * Math.sin(time * 117), 0, () => {
     stage.draw();
     effects(dt);
   });
-  fade(0.07, () => box(0, 0, 900, 600, paper));
-  if (time < 0.25) fade(1 - time * 4, () => box(0, 0, 900, 600, ink));
+  if (!cinematic) fade(0.07, () => box(0, 0, 900, 600, paper));
+  if (time < 0.25 && !cinematic)
+    fade(1 - time * 4, () => box(0, 0, 900, 600, ink));
   requestAnimationFrame(frame);
 }
 for (const type of ["down", "move", "up", "cancel", "lostpointercapture"]) {
   canvas.addEventListener(
     type === "lostpointercapture" ? type : "pointer" + type,
     (e) => {
+      if (currentDish.id === "pork-bamboo" && e.isPrimary === false) return;
       if (type === "down") {
         unlock();
         canvas.setPointerCapture(e.pointerId);
@@ -4604,7 +5010,9 @@ window.onkeydown = (e) => {
     stage.space?.();
   }
 };
-window.onkeyup = (e) => keys.delete(e.code);
+window.onkeyup = (e) => {
+  if (keys.delete(e.code) && e.code === "Space") stage.releaseSpace?.();
+};
 window.onblur = () => {
   keys.clear();
   stage.blur?.();
